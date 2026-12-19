@@ -4,7 +4,8 @@
     python evaluate.py data/labels.csv data/model_answers.txt
 
 labels.csv — разметка человека (выгрузка таблицы): колонки «№» и «Ваша оценка».
-model_answers.txt — ответ модели, по строке на объявление: «номер | вердикт | признаки».
+model_answers.txt — ответ модели, по строке на объявление:
+«номер | вердикт | признаки» или «номер | начало названия | вердикт | признаки».
 """
 import csv
 import re
@@ -37,9 +38,14 @@ def load_model(path):
     answers = {}
     with open(path, encoding="utf-8") as f:
         for line in f:
-            m = re.match(r"\s*(\d+)\s*\|\s*([^|]+?)\s*(?:\|(.*))?$", line)
-            if m and norm(m.group(2)):
-                answers[int(m.group(1))] = (norm(m.group(2)), (m.group(3) or "").strip())
+            # «номер | вердикт | признаки» или «номер | название | вердикт | признаки»
+            parts = [p.strip() for p in line.strip().rstrip("\\").split("|")]
+            if len(parts) < 2 or not re.fullmatch(r"\d+", parts[0]):
+                continue
+            for i, p in enumerate(parts[1:], start=1):
+                if norm(p):
+                    answers[int(parts[0])] = (norm(p), " | ".join(parts[i + 1:]))
+                    break
     return answers
 
 
@@ -55,7 +61,7 @@ def main(labels_path, model_path):
 
     total = len(common)
     print(f"Сравнено объявлений: {total}" + (f" (нет ответа модели: {missing})" if missing else ""))
-    print(f"Совпало с человеком: {tp + tn} из {total} ({(tp + tn) / total:.0%})")
+    print(f"Совпало с эталоном: {tp + tn} из {total} ({(tp + tn) / total:.0%})")
     if tp + fn:
         print(f"Подозрительные пойманы: {tp} из {tp + fn} ({tp / (tp + fn):.0%})")
     if fp + tn:
@@ -63,7 +69,7 @@ def main(labels_path, model_path):
     print("\nРасхождения:")
     for n in common:
         if labels[n] != model[n][0]:
-            print(f"  №{n}: человек — {labels[n]}, модель — {model[n][0]} ({model[n][1]})")
+            print(f"  №{n}: эталон — {labels[n]}, модель — {model[n][0]} ({model[n][1]})")
 
 
 if __name__ == "__main__":
