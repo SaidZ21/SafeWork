@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot  # noqa: E402
 
-os.environ.setdefault("LLM_MODEL", "openai/gpt-oss-120b")
+os.environ.setdefault("LLM_MODEL", "openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b")
 os.environ.setdefault("LLM_BASE_URL", "https://api.groq.com/openai/v1")
 
 _seen = deque(maxlen=500)  # Telegram повторяет сообщение, если ответ задержался
