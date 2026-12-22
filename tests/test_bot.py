@@ -79,10 +79,11 @@ def test_tajik():
     print(f"{'ОК  ' if ok else 'СБОЙ'} | тадж. объявление -> {' '.join(answer.split())[:260]}", flush=True)
     time.sleep(15)
     bot.check_ad_tj = lambda ad: "[объявление]"
+    bot.free_tj = lambda text, chat_id, ready: ready  # проверяется выбор варианта, а не свободный текст
     bot.find_agency_tj = lambda name: f"[агентство] {name}"
     for text, want in TALKS_TJ:
         try:
-            answer = bot.talk_tj(text)
+            answer = bot.talk_tj(text, 0)
         except bot.BotError as e:
             answer = f"[ошибка] {e}"
         ok = bot.is_tajik(text) and answer.startswith(want)

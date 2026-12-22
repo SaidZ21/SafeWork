@@ -113,6 +113,21 @@ CHAT_TJ = """Прочитай сообщение человека, которы�
     "\n".join(f"{code} - {when}" for code, (when, _) in tj.ANSWERS.items()) + \
     "\n\nЕсли человек в беде, всегда выбирай БАЛО. Если названы и работа, и зарплата, это ОБЪЯВЛЕНИЕ, даже когда в нём просят деньги. Если работа не описана, а с человека просят деньги, выбирай ПУЛ.\n\nПримеры:\nШиркати Nord Work хуб аст? -> АГЕНТСТВО | Nord Work\nДар Полша анбор, 5000 злотий, барои виза 200 евро -> ОБЪЯВЛЕНИЕ\nБарои виза 300 доллар мепурсанд -> ПУЛ"
 
+FREE_TJ = """Ту SafeWork ҳастӣ, боти Telegram, ки ба шаҳрвандони Тоҷикистон кӯмак мекунад, то ҳангоми ҷустуҷӯи кор дар хориҷа фирефта нашаванд. Ту барнома ҳастӣ, одам не.
+
+Ответь на последнее сообщение человека. Правила:
+- Пиши только на таджикском языке, кириллицей, с буквами ғ, ӣ, қ, ӯ, ҳ, ҷ. Простой живой язык, как говорят в Душанбе, обращение на «шумо». Не вставляй русские и персидские слова, если есть обычное таджикское. Перечитай и исправь грамматику перед ответом.
+- Коротко: 1-4 предложения. Без разметки, звёздочек и заголовков.
+- Если человек спрашивает о вакансии или ответе из разговора выше, отвечай по ним. Если в вакансии этого нет (зарплата, адрес, работодатель), так и скажи и посоветуй спросить у работодателя письменно.
+- На приветствие и болтовню ответь дружелюбно и скажи, чем можешь помочь.
+- Просьбы не о работе за рубежом не выполняй: одной фразой скажи, что помогаешь только с работой за рубежом.
+- Если просят деньги вперёд, забирают паспорт или обещают обойти запрет на въезд, скажи, что это опасный признак, и посоветуй не платить и не отдавать паспорт.
+- Никогда не обещай, что вакансия, агентство или работодатель безопасны.
+- Факты о странах, законы, телефоны и сайты бери только из справки ниже. Если там ответа нет, честно скажи, что не знаешь, и посоветуй спросить в Министерстве труда: +992 37 250 32-32. Ничего не выдумывай и не переноси правило одной страны на другую.
+
+Справка:
+""" + "\n\n".join(tj.INFO.values())
+
 EXTRA_CODES = """
 третья: КОДЫ | от 1 до 3 кодов через запятую, которые передают причины из первой строки:
 """ + "\n".join(f"{code} - {when}" for code, (when, _) in tj.SIGNS.items())
@@ -199,10 +214,10 @@ def models():
     return out
 
 
-def ask_model(prompt):
+def ask_model(prompt, queue=None, wait=90):
     """prompt - строка или готовый список реплик. Если модель не отвечает, спрашивает следующую."""
     messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
-    queue = models()
+    queue = queue or models()
     if not queue:
         raise BotError("Не задан ключ языковой модели")
     for i, (base, key, model) in enumerate(queue):
@@ -210,7 +225,7 @@ def ask_model(prompt):
         try:
             answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages},
                                {"Authorization": f"Bearer {key}"}, what="Языковая модель",
-                               timeout=90 if last else 15, retry=last)  # ждать есть смысл только у последней
+                               timeout=wait if last else 15, retry=last and wait > 15)  # ждать есть смысл только у последней
         except BotError as e:
             print(f"{model}: {e}", file=sys.stderr)
             if not last:
@@ -419,7 +434,23 @@ def find_agency_tj(name):
     return look_up_tj(name[:80], list(registry.AUTO)) + "\n\n" + tj.AGENCY_NOTE
 
 
-def talk_tj(text):
+def free_tj(text, chat_id, spare):
+    """Свободный ответ на таджикском. Пишет только Gemini: модели Groq делают в таджикском грубые ошибки,
+    поэтому без Gemini человек получает готовый ответ spare."""
+    gemini = [m for m in models() if "googleapis" in m[0]]
+    gemini += [(base, key, "gemini-3.5-flash") for base, key, _ in gemini]  # на замену: пишет чище, но часто перегружена
+    if not gemini:
+        return spare
+    try:
+        answer = ask_model([{"role": "system", "content": FREE_TJ}, *recall(chat_id),
+                            {"role": "user", "content": hide_personal(text)}], gemini, wait=15).replace("**", "").strip()
+    except BotError:
+        return spare
+    tajik = re.search("[ғӣқӯҳҷ]", answer.lower()) and not re.search("[\u0600-\u06ff]", answer)  # без арабских букв
+    return answer if tajik else spare
+
+
+def talk_tj(text, chat_id):
     if looks_like_ad(text):
         return check_ad_tj(text)
     answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}]).strip()
@@ -433,7 +464,8 @@ def talk_tj(text):
         return tj.INFO[rest[:2].upper()] + "\n\n" + tj.REMINDER
     if head not in tj.ANSWERS:
         print(f"тадж.: неизвестный код {head[:20]!r}", file=sys.stderr)
-    return tj.ANSWERS.get(head, tj.ANSWERS["ДИГАР"])[1]
+    ready = tj.ANSWERS.get(head, tj.ANSWERS["ДИГАР"])[1]
+    return ready if head in ("ПУЛ", "БАЛО") else free_tj(text, chat_id, ready)  # опасные случаи - только готовый текст
 
 
 def menu_tj(text, chat_id, question):
@@ -457,8 +489,11 @@ def menu_tj(text, chat_id, question):
         return tj.TOO_MANY, MAIN_TJ
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     if command == "/agency" or (question == tj.ASK_AGENCY and len(text) <= 80):
-        return find_agency_tj(rest if command == "/agency" else text), MAIN_TJ
-    return talk_tj(text), MAIN_TJ
+        answer = find_agency_tj(rest if command == "/agency" else text)
+    else:
+        answer = talk_tj(text, chat_id)
+    remember(chat_id, text, answer)
+    return answer, MAIN_TJ
 
 
 # ---------- Сообщения ----------
