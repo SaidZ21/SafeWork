@@ -1,0 +1,65 @@
+"""Бот на бесплатном сервере Vercel: Telegram сам присылает сюда каждое сообщение.
+
+Нужны две переменные окружения: TELEGRAM_TOKEN и LLM_API_KEY.
+После развёртывания один раз открыть главную страницу сайта: она подключит бота к Telegram.
+"""
+import hashlib
+import hmac
+import json
+import os
+import sys
+from collections import deque
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import bot  # noqa: E402
+
+os.environ.setdefault("LLM_MODEL", "openai/gpt-oss-120b")
+os.environ.setdefault("LLM_BASE_URL", "https://api.groq.com/openai/v1")
+
+_seen = deque(maxlen=500)  # Telegram повторяет сообщение, если ответ задержался
+
+
+def secret():
+    """Метка, по которой видно, что запрос пришёл от Telegram, а не от постороннего."""
+    return hashlib.sha256(("safework:" + os.environ["TELEGRAM_TOKEN"]).encode()).hexdigest()
+
+
+class handler(BaseHTTPRequestHandler):
+    def answer(self, code, text):
+        body = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        missing = [k for k in ("TELEGRAM_TOKEN", "LLM_API_KEY") if not os.environ.get(k)]
+        if missing:
+            return self.answer(500, "Не заданы переменные: " + ", ".join(missing) +
+                               ". Добавьте их в Settings - Environment Variables и сделайте Redeploy.")
+        host = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or self.headers.get("Host", "")
+        try:
+            name = bot.telegram("getMe")["username"]
+            bot.telegram("setWebhook", url=f"https://{host}/api", secret_token=secret(),
+                         allowed_updates=["message"], max_connections=4)
+        except bot.BotError as e:
+            return self.answer(502, f"Не получилось подключить бота. {e}")
+        self.answer(200, f"Бот включён: https://t.me/{name}")
+
+    def do_POST(self):
+        given = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+        if not os.environ.get("TELEGRAM_TOKEN") or not hmac.compare_digest(given.encode(), secret().encode()):
+            return self.answer(403, "нет доступа")
+        try:
+            update = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            message = update.get("message") or {}
+            if update["update_id"] not in _seen:
+                _seen.append(update["update_id"])
+                if message.get("chat", {}).get("type") == "private":
+                    bot.handle(message)
+        except (ValueError, KeyError, AttributeError) as e:
+            print(f"непонятный запрос: {e.__class__.__name__}", file=sys.stderr)
+        self.answer(200, "ok")
