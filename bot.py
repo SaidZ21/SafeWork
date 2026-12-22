@@ -184,15 +184,18 @@ class LimitError(BotError):
 
 
 def models():
-    """Кого спрашивать по порядку: (адрес, ключ, модель). Сначала основные, потом Gemini, если задан его ключ."""
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, если задан его ключ, потом остальные.
+
+    Выбрана лёгкая модель: 22.12.2026 она отвечала за секунду, а gemini-3.8-flash был перегружен.
+    """
     out = []
+    if os.environ.get("GEMINI_API_KEY"):
+        out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
+                    os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"))
     if os.environ.get("LLM_API_KEY"):
         base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         out += [(base, os.environ["LLM_API_KEY"].strip(), m.strip())
                 for m in setting("LLM_MODEL").split(",") if m.strip()]
-    if os.environ.get("GEMINI_API_KEY"):
-        out += [("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(), m.strip())
-                for m in (os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash").split(",")]
     return out
 
 
@@ -207,7 +210,7 @@ def ask_model(prompt):
         try:
             answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages},
                                {"Authorization": f"Bearer {key}"}, what="Языковая модель",
-                               timeout=90 if last else 40, retry=last)  # ждать есть смысл только у последней
+                               timeout=90 if last else 15, retry=last)  # ждать есть смысл только у последней
         except BotError as e:
             print(f"{model}: {e}", file=sys.stderr)
             if not last:
@@ -368,14 +371,29 @@ def look_up_tj(name, countries):
     return "\n".join(out)
 
 
+# если модель не назвала код причины, он определяется по словам из её русского объяснения
+SIGN_WORDS = [("ПУЛ", r"оформлен|предоплат|деньги (за|вперёд|вперед)|оплат[аыу] (за )?(виз|услуг)"), ("САРҲАД", r"депорт|границ|запрет"),
+              ("МАБЛАҒ", r"крипт|трейд|арбитраж|(личны|свои|собственны)\w* (средств|деньг)|вложит"),
+              ("АНКЕТА", r"дейтинг|знакомств|adult|анкет|фарминг"), ("НОМ", r"gmail|hotmail|личн\w+ почт|почт\w* на"),
+              ("ОДАМ", r"комисси|приведённ|приведенн"), ("МИЗОҶ", r"открыть счёт|открыть счет|купить курс"),
+              ("ДАРОМАД", r"доход|высок\w* (зарплат|оплат)|обещ\w+ \d|без опыта"), ("КОРФАРМО", r"кто (нанимает|работодатель|подпис)|работодател"),
+              ("МАОШ", r"ставк|сколько плат|зарплат|оклад"), ("ҶОЙ", r"город|адрес|где работ"), ("ВАЗИФА", r"обязанност|что делать|с кем")]
+
+
+def guess_codes(reasons):
+    text = " ".join(reasons).lower()
+    return [code for code, words in SIGN_WORDS if re.search(words, text)]
+
+
 def check_ad_tj(ad):
     answer = ask_model(build_prompt(ad, codes=True))
-    verdict, _, agency, country = parse_answer(answer)
+    verdict, reasons, agency, country = parse_answer(answer)
     found = re.search(r"^\W*КОДЫ\W*\|(.*)$", answer, flags=re.M | re.I)
     plain = str.maketrans("ҒӢҚӮҲҶ", "ГИКУХЧ")  # модель может написать код обычными буквами
     by_plain = {c.translate(plain): c for c in tj.SIGNS}
     words = re.findall(r"\w+", found.group(1).upper()) if found else []
     codes = [by_plain[w.translate(plain)] for w in words if w.translate(plain) in by_plain]
+    codes = [c for c in codes if c != "ДИГАР"] or guess_codes(reasons)
     if verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
     blocks = [tj.TITLES[verdict]]
