@@ -28,6 +28,33 @@ ADS = [
 ]
 
 
+# разговор: (сообщение, что должен сделать бот)
+TALKS = [
+    ("Салом брат как ты ?", "беседа"),
+    ("С меня просят 200 долларов за визу вперёд, это нормально?", "беседа"),
+    ("Ман мехоҳам дар Корея кор кунам, чӣ кор кунам?", "беседа"),
+    ("Напиши мне рецепт плова", "беседа"),
+    ("Olden Job нормальное агентство?", "агентство"),
+    ("теплицы в норвегии, 5000 евро в месяц, 300 евро за оформление с первой зарплаты", "объявление"),
+]
+
+
+def test_talks():
+    failed = 0
+    bot.check_ad = lambda ad: "[объявление]"
+    bot.find_agency = lambda name: f"[агентство] {name}"
+    for text, want in TALKS:
+        try:
+            answer = bot.talk(text, chat_id=0)
+        except bot.BotError as e:
+            answer = f"[ошибка] {e}"
+        got = answer[1:].split("]")[0] if answer.startswith("[") else "беседа"
+        failed += got != want
+        print(f"{'ОК  ' if got == want else 'СБОЙ'} | {want} | {text} -> {' '.join(answer.split())}", flush=True)
+        time.sleep(25)
+    return failed
+
+
 def main():
     failed = 0
     for kind, name, ad in ADS:
@@ -39,7 +66,10 @@ def main():
         failed += not ok
         print(f"{'ОК  ' if ok else 'СБОЙ'} | {kind} | {name} | {verdict} | {'; '.join(reasons)}", flush=True)
         time.sleep(25)  # лимит бесплатного тарифа: токены в минуту
-    print(f"\nПройдено {len(ADS) - failed} из {len(ADS)}")
+    print(f"\nПройдено {len(ADS) - failed} из {len(ADS)}\n")
+    talk_failed = test_talks()
+    print(f"\nРазговор: пройдено {len(TALKS) - talk_failed} из {len(TALKS)}")
+    failed += talk_failed
     sys.exit(bool(failed))
 
 

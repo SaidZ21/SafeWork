@@ -1,6 +1,7 @@
 """SafeWork: Telegram-бот, который проверяет объявления о работе за рубежом.
 
-Человек присылает текст объявления, бот отвечает:
+С ботом можно просто разговаривать: спросить про работу за рубежом, назвать агентство
+или прислать объявление. На объявление бот отвечает:
   1) вердикт (Подозрительно / Проверить / Нормально) и причины - по правилам из prompt.md;
   2) есть ли агентство в официальном реестре страны (Норвегия, Польша, Великобритания);
   3) как проверить вакансию в этой стране вручную.
@@ -28,23 +29,26 @@ from pathlib import Path
 import check_registry as registry
 
 HERE = Path(__file__).resolve().parent
-MIN_AD_LENGTH = 60          # короче - это не объявление, а вопрос или приветствие
-LIMIT_PER_HOUR = 20         # защита от спама: запросы к модели стоят денег
+LONG_AD = 350               # такой длинный текст сразу проверяется как объявление
+HISTORY = 6                 # сколько последних реплик помнить в разговоре
+HISTORY_TTL = 3600          # и сколько секунд
+LIMIT_PER_HOUR = 40         # защита от спама: запросы к модели стоят денег
 REGISTRY_TTL = 24 * 3600    # раз в сутки реестры скачиваются заново
 
-START = """Салом! Я SafeWork. Проверяю объявления о работе за рубежом на признаки обмана.
+START = """Салом! Я SafeWork. Помогаю не попасться на обман с работой за рубежом.
 
-Пришлите текст объявления одним сообщением или перешлите его из канала. Я отвечу:
-- есть ли тревожные признаки и какие;
-- что спросить у работодателя;
-- есть ли агентство в официальном реестре (Польша, Норвегия, Великобритания).
+Пишите мне обычными словами, как человеку. Например:
+- перешлите объявление о работе, и я скажу, что в нём настораживает;
+- спросите: «Olden Job - нормальное агентство?»
+- или: «С меня просят 200 долларов за визу, это обман?»
 
-Команды:
-/agency Название - найти агентство в реестрах
-/country - правила проверки по странам
-/help - эта подсказка
+Можно и кнопками внизу.
 
-Я программа и могу ошибаться. Решение принимаете вы. Я тексты не сохраняю, но их обрабатывает внешний сервис языковой модели, и он может временно их хранить. Не присылайте паспорт и личные данные."""
+Я программа и могу ошибаться, решение за вами. Для разговора я недолго помню последние сообщения, а отвечает внешний сервис языковой модели, он тоже может временно их хранить. Не присылайте паспорт и личные данные."""
+
+BTN_CHECK, BTN_AGENCY, BTN_COUNTRY, BTN_BACK = \
+    "🔎 Проверить объявление", "🏢 Найти агентство", "🌍 Правила по странам", "⬅️ Назад"
+ASK_AGENCY = "Напишите название агентства или компании, например: Olden Job"
 
 REMINDER = ("Не платите за оформление вперёд и не отправляйте паспорт, пока не проверили компанию. "
             "Лицензию агентства можно уточнить в Министерстве труда: +992 37 250 32-32, info@mehnat.tj.")
@@ -62,6 +66,35 @@ SUBTITLES = {
 
 COUNTRY_NAMES = {"TJ": "Таджикистан", "KR": "Корея", "RU": "Россия", "DE": "Германия", "IL": "Израиль",
                  "AE": "ОАЭ", "UK": "Великобритания", "PL": "Польша", "NO": "Норвегия"}
+
+def keyboard(*rows):
+    return {"keyboard": [[{"text": t} for t in row] for row in rows], "resize_keyboard": True}
+
+
+MAIN = keyboard([BTN_CHECK], [BTN_AGENCY, BTN_COUNTRY])
+_names = list(COUNTRY_NAMES.values())
+COUNTRIES = keyboard(*[_names[i:i + 3] for i in range(0, len(_names), 3)], [BTN_BACK])
+CODE_BY_NAME = {n.lower(): c for c, n in COUNTRY_NAMES.items()}
+
+CHAT = """Ты - SafeWork, Telegram-бот, который помогает гражданам Таджикистана не попасться на обман при поиске работы за рубежом. Ты программа, не человек, и не скрываешь этого.
+
+Прочитай последнее сообщение и выбери ОДИН вариант ответа.
+
+1. Если это текст объявления о работе или его пересказ с условиями (что за работа, где, сколько платят) - ответь ровно одним словом: ОБЪЯВЛЕНИЕ
+2. Если спрашивают, надёжно ли или существует ли конкретное агентство или компания, и название есть в сообщении - ответь ровно одной строкой: АГЕНТСТВО | название
+3. Во всех остальных случаях просто ответь человеку.
+
+Как отвечать в третьем случае:
+- На языке собеседника (русский, таджикский или другой), просто, тепло и коротко: обычно 2-5 предложений. Без разметки, звёздочек и заголовков.
+- На приветствие и болтовню ответь по-дружески одной-двумя фразами и скажи, чем можешь помочь.
+- На посторонние темы не уходи: вежливо верни разговор к работе за рубежом.
+- Если просят деньги вперёд за визу, оформление или «гарантию», обещают обойти запрет на въезд, забирают паспорт - прямо скажи, что это тревожный признак, и посоветуй не платить и не отдавать документы.
+- Никогда не обещай, что вакансия, агентство или работодатель безопасны.
+- Не давай юридических заключений. Факты о странах, законы, телефоны и сайты бери только из справки ниже. Если там ответа нет, честно скажи, что не знаешь, и посоветуй уточнить в Министерстве труда. Ничего не выдумывай.
+- Если человек уже в беде (отобрали паспорт, удерживают, не платят, угрожают) - посоветуй срочно обратиться в местную полицию и посольство Таджикистана в этой стране и сообщить близким, где он находится.
+
+Справка:
+""" + "\n\n".join(registry.INFO.values())
 
 # К проверенному промпту добавляется только одна строка ответа: агентство и страна.
 EXTRA = """
@@ -126,9 +159,11 @@ def telegram(method, timeout=30, **params):
 
 
 def ask_model(prompt):
+    """prompt - строка или готовый список реплик."""
+    messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
     base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     answer = post_json(f"{base}/chat/completions",
-                       {"model": setting("LLM_MODEL"), "messages": [{"role": "user", "content": prompt}]},
+                       {"model": setting("LLM_MODEL"), "messages": messages},
                        {"Authorization": f"Bearer {setting('LLM_API_KEY')}"}, what="Языковая модель")
     try:
         return answer["choices"][0]["message"]["content"] or ""
@@ -233,46 +268,95 @@ def allowed(chat_id):
         return True
 
 
-def reply_to(text, chat_id):
+_talks = {}  # chat_id -> (время, реплики); только в памяти, на диск не пишется
+
+
+def remember(chat_id, text, answer):
+    with _history_lock:
+        now = time.time()
+        for old in [c for c, (t, _) in _talks.items() if now - t > HISTORY_TTL]:
+            del _talks[old]
+        turns = _talks.get(chat_id, (now, []))[1]
+        turns = turns + [{"role": "user", "content": hide_personal(text)[:1500]},
+                         {"role": "assistant", "content": answer[:1500]}]
+        _talks[chat_id] = (now, turns[-HISTORY:])
+
+
+def recall(chat_id):
+    with _history_lock:
+        t, turns = _talks.get(chat_id, (0, []))
+        return list(turns) if time.time() - t <= HISTORY_TTL else []
+
+
+def find_agency(name):
+    if len(registry.norm(name)) < 3:
+        return ASK_AGENCY
+    name = name[:80]
+    return f"Ищу «{name}» в официальных реестрах.\n\n" + look_up(name, registry.AUTO) + "\n\n" + registry.NOTE
+
+
+def talk(text, chat_id):
+    """Обычный разговор. Модель сама решает: это объявление, вопрос об агентстве или беседа."""
+    if len(text) >= LONG_AD:
+        return check_ad(text)
+    answer = ask_model([{"role": "system", "content": CHAT}, *recall(chat_id),
+                        {"role": "user", "content": hide_personal(text)}]).strip()
+    first = answer.splitlines()[0].strip("*`. ") if answer else ""
+    if first.upper() == "ОБЪЯВЛЕНИЕ":
+        return check_ad(text)
+    if first.upper().startswith("АГЕНТСТВО") and "|" in first:
+        return find_agency(first.split("|", 1)[1].strip("«»\" "))
+    if not answer:
+        raise BotError("Языковая модель: пустой ответ")
+    return answer.replace("**", "")
+
+
+def reply_to(text, chat_id, question=""):
+    """Возвращает (ответ, клавиатура). question - текст бота, на который человек отвечает."""
     command, _, rest = text.partition(" ")
     command, rest = command.split("@")[0].lower(), rest.strip()
     if command in ("/start", "/help"):
-        return START
-    if command == "/country":
-        if rest.upper() in registry.INFO:
-            return registry.INFO[rest.upper()]
-        return "Напишите код страны, например /country PL\n\n" + \
-            "\n".join(f"{c} - {n}" for c, n in COUNTRY_NAMES.items())
-    if command == "/agency":
-        if len(registry.norm(rest)) < 3:
-            return "Напишите название после команды, например: /agency Olden Job"
-        if not allowed(chat_id):
-            return "Слишком много запросов. Попробуйте через час."
-        return f"Поиск «{rest[:80]}»\n\n" + look_up(rest[:80], registry.AUTO) + "\n\n" + registry.NOTE
-    if command.startswith("/"):
-        return "Не знаю такой команды. Подсказка: /help"
-    if len(text) < MIN_AD_LENGTH:
-        return "Пришлите полный текст объявления: чем он подробнее, тем точнее проверка. Подсказка: /help"
+        return START, MAIN
+    if text == BTN_BACK:
+        return "Спрашивайте или пришлите объявление.", MAIN
+    if text == BTN_CHECK:
+        return "Перешлите объявление или вставьте его текст. Чем он полнее, тем точнее проверка.", MAIN
+    if text == BTN_COUNTRY or (command == "/country" and not rest):
+        return "Куда собираетесь? Выберите страну.", COUNTRIES
+    code = CODE_BY_NAME.get(text.lower()) or (rest.upper() if command == "/country" else None)
+    if code in registry.INFO:
+        return registry.INFO[code], COUNTRIES
+    if text == BTN_AGENCY or (command == "/agency" and not rest):
+        return ASK_AGENCY, {"force_reply": True, "input_field_placeholder": "Название агентства"}
     if not allowed(chat_id):
-        return "Слишком много запросов. Попробуйте через час."
+        return "Слишком много сообщений подряд. Попробуйте через час.", MAIN
     telegram("sendChatAction", chat_id=chat_id, action="typing")
-    return check_ad(text)
+    if command == "/agency":
+        answer = find_agency(rest)
+    elif question == ASK_AGENCY and len(text) <= 80:
+        answer = find_agency(text)
+    else:
+        answer = talk(text, chat_id)
+    remember(chat_id, text, answer)
+    return answer, MAIN
 
 
 def handle(message):
     chat_id = message["chat"]["id"]
     text = (message.get("text") or message.get("caption") or "").strip()
     try:
-        answer = reply_to(text, chat_id) if text else \
-            "Я читаю только текст. Скопируйте объявление и пришлите его сообщением."
+        question = (message.get("reply_to_message") or {}).get("text", "")
+        answer, markup = reply_to(text, chat_id, question) if text else \
+            ("Я читаю только текст. Скопируйте объявление и пришлите его сообщением.", MAIN)
     except Exception as e:
         # в журнал идёт только вид ошибки, без текста объявления
         print(f"ошибка: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
-        answer = "Не получилось проверить объявление, попробуйте позже. Это не значит, что оно безопасно.\n\n" + REMINDER
+        answer, markup = ("Не получилось ответить, попробуйте чуть позже. Если вы прислали объявление, "
+                          "это не значит, что оно безопасно.\n\n" + REMINDER), MAIN
     try:
         for i in range(0, len(answer), 4000):
             telegram("sendMessage", chat_id=chat_id, text=answer[i:i + 4000],
-                     link_preview_options={"is_disabled": True})
+                     link_preview_options={"is_disabled": True}, reply_markup=markup)
     except BotError as e:
         print(f"не отправлено: {e}", file=sys.stderr)
 
