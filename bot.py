@@ -44,7 +44,7 @@ START = """Салом! Я SafeWork. Проверяю объявления о р�
 /country - правила проверки по странам
 /help - эта подсказка
 
-Я программа и могу ошибаться. Решение принимаете вы. Я тексты не сохраняю, но их обрабатывает внешний сервис языковой модели, и он может использовать их для своего обучения. Не присылайте паспорт и личные данные."""
+Я программа и могу ошибаться. Решение принимаете вы. Я тексты не сохраняю, но их обрабатывает внешний сервис языковой модели, и он может временно их хранить. Не присылайте паспорт и личные данные."""
 
 REMINDER = ("Не платите за оформление вперёд и не отправляйте паспорт, пока не проверили компанию. "
             "Лицензию агентства можно уточнить в Министерстве труда: +992 37 250 32-32, info@mehnat.tj.")
@@ -101,13 +101,19 @@ def setting(name, default=None):
 
 # ---------- Сеть ----------
 
-def post_json(url, payload, headers=None, timeout=90, what="сервис"):
+def post_json(url, payload, headers=None, timeout=90, what="сервис", retry=True):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json", **(headers or {})})
+                                 headers={"Content-Type": "application/json", **registry.UA, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
+        if e.code == 429 and retry:  # минутный лимит бесплатного тарифа: подождать и повторить один раз
+            wait = e.headers.get("Retry-After", "")
+            wait = float(wait) if re.fullmatch(r"\d+(\.\d+)?", wait) else 20
+            if wait <= 60:
+                time.sleep(wait + 1)
+                return post_json(url, payload, headers, timeout, what, retry=False)
         raise BotError(f"{what}: ошибка {e.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         raise BotError(f"{what}: нет ответа ({e.__class__.__name__})") from None
