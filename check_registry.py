@@ -7,7 +7,7 @@
 
 Подсказки, как проверить вручную (у этих стран нет открытого реестра для скрипта
 или проверка устроена иначе):
-  TJ Таджикистан, KR Корея, RU Россия, DE Германия, IL Израиль, AE ОАЭ
+  TJ Таджикистан, KR Корея, RU Россия, DE Германия, AE ОАЭ
 
 Примеры:
   python check_registry.py "Olden Job"                # все автоматические реестры
@@ -171,13 +171,6 @@ INFO = {
   иметь разрешение Агентства по труду (Erlaubnis zur Arbeitnehmerüberlassung).
   Попросите копию и уточните в Bundesagentur für Arbeit.
 - Существование компании: https://www.handelsregister.de""",
-    "IL": """Израиль
-- Работодатель иностранцев должен иметь разрешение Управления по делам населения
-  и иммиграции (PIBA); рабочая виза - B/1.
-- PIBA публикует списки лицензированных компаний:
-  стройка: https://www.gov.il/BlobFolder/policy/authorized_corp_constructions/he/construction-list-2026.pdf
-  сельское хозяйство: https://www.gov.il/BlobFolder/policy/agriculture_private_offices/he/agriculture-bureaus-list-en.pdf
-- Попросите у компании регистрационный номер (ח.פ., 9 цифр) и найдите его в списке.""",
     "AE": """ОАЭ
 - Министерство MoHRE выдаёт лицензии рекрутинговым агентствам только гражданам ОАЭ.
 - Соискатель не должен платить агентству: оплату по закону несёт работодатель.
@@ -210,7 +203,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("names", nargs="*", help="название компании или агентства")
     p.add_argument("--country", help="NO, PL или UK (по умолчанию - все три)")
-    p.add_argument("--info", help="правила проверки: TJ, KR, RU, DE, IL, AE, UK, PL, NO или all")
+    p.add_argument("--info", help="правила проверки: TJ, KR, RU, DE, AE, UK, PL, NO или all")
     a = p.parse_args()
 
     if a.info:

@@ -65,8 +65,7 @@ SUBTITLES = {
     "Нормально": "Что говорит в пользу объявления:",
 }
 
-COUNTRY_NAMES = {"TJ": "Таджикистан", "KR": "Корея", "RU": "Россия", "DE": "Германия", "IL": "Израиль",
-                 "AE": "ОАЭ", "UK": "Великобритания", "PL": "Польша", "NO": "Норвегия"}
+COUNTRY_NAMES = {"TJ": "Таджикистан", "KR": "Корея", "RU": "Россия", "DE": "Германия", "AE": "ОАЭ", "UK": "Великобритания", "PL": "Польша", "NO": "Норвегия"}
 
 def keyboard(*rows):
     return {"keyboard": [[{"text": t} for t in row] for row in rows], "resize_keyboard": True}
