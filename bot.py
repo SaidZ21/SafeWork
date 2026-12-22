@@ -184,15 +184,15 @@ class LimitError(BotError):
 
 
 def models():
-    """Кого спрашивать по порядку: (адрес, ключ, модель). Gemini, если задан его ключ, потом остальные."""
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Сначала основные, потом Gemini, если задан его ключ."""
     out = []
-    if os.environ.get("GEMINI_API_KEY"):
-        out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
-                    os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash"))
     if os.environ.get("LLM_API_KEY"):
         base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         out += [(base, os.environ["LLM_API_KEY"].strip(), m.strip())
                 for m in setting("LLM_MODEL").split(",") if m.strip()]
+    if os.environ.get("GEMINI_API_KEY"):
+        out += [("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(), m.strip())
+                for m in (os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash").split(",")]
     return out
 
 
