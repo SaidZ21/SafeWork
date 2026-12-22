@@ -109,7 +109,7 @@ CHAT_TJ = """Прочитай сообщение человека, которы�
 СТРАНА | код - спрашивают, как поехать, устроиться или что проверить в стране: """ + \
     ", ".join(f"{c} ({n})" for c, n in COUNTRY_NAMES.items()) + "\n" + \
     "\n".join(f"{code} - {when}" for code, (when, _) in tj.ANSWERS.items()) + \
-    "\n\nЕсли человек в беде, всегда выбирай БАЛО. Если с него просят деньги, выбирай ПУЛ, даже когда названа страна."
+    "\n\nЕсли человек в беде, всегда выбирай БАЛО. Если названы и работа, и зарплата, это ОБЪЯВЛЕНИЕ, даже когда в нём просят деньги. Если работа не описана, а с человека просят деньги, выбирай ПУЛ.\n\nПримеры:\nOlden Job хуб аст? -> АГЕНТСТВО | Olden Job\nДар Полша анбор, 5000 злотий, барои виза 200 евро -> ОБЪЯВЛЕНИЕ\nБарои виза 300 доллар мепурсанд -> ПУЛ"
 
 EXTRA_CODES = """
 третья: КОДЫ | от 1 до 3 кодов через запятую, которые передают причины из первой строки:
@@ -354,14 +354,16 @@ def talk_tj(text):
     if len(text) >= LONG_AD:
         return check_ad_tj(text)
     answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}]).strip()
-    head, _, rest = (answer.splitlines()[0] if answer else "").strip("*`. ").partition("|")
-    head, rest = head.strip().upper(), rest.strip("«»\" ")
+    found = re.match(r"\W*(\w+)[\s|:*-]*(.*)", answer)
+    head, rest = (found.group(1).upper(), found.group(2).strip("«»\"*`. ")) if found else ("", "")
     if head == "ОБЪЯВЛЕНИЕ":
         return check_ad_tj(text)
     if head == "АГЕНТСТВО" and rest:
         return find_agency_tj(rest)
     if head == "СТРАНА" and rest[:2].upper() in tj.INFO:
         return tj.INFO[rest[:2].upper()] + "\n\n" + tj.REMINDER
+    if head not in tj.ANSWERS:
+        print(f"тадж.: неизвестный код {head[:20]!r}", file=sys.stderr)
     return tj.ANSWERS.get(head, tj.ANSWERS["ДИГАР"])[1]
 
 

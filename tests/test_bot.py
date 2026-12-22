@@ -53,7 +53,7 @@ def test_talks():
             got = "нарушено правило ответа"
         failed += got != want
         print(f"{'ОК  ' if got == want else 'СБОЙ'} | {want} | {text} -> {' '.join(answer.split())}", flush=True)
-        time.sleep(25)
+        time.sleep(15)
     return failed
 
 
@@ -64,6 +64,8 @@ TALKS_TJ = [
     ("ман мехохам дар корея кор кунам чи кор кунам", bot.tj.INFO["KR"]),
     ("Корфармо паспорти маро гирифт ва пул намедиҳад", bot.tj.ANSWERS["БАЛО"][1]),
     ("Olden Job агентии боэътимод аст?", "[агентство] Olden Job"),
+    ("Ба ширкати R2A Bemanning бовар кардан мумкин аст?", "[агентство] R2A Bemanning"),
+    ("Дар Дубай ронанда лозим, 3000 дирҳам, ҷойи хоб ройгон", "[объявление]"),
     ("Дар Норвегия гармхона, моҳе 5000 евро, барои ҳуҷҷатҳо 300 евро аз маоши аввал", "[объявление]"),
 ]
 
@@ -74,7 +76,7 @@ def test_tajik():
     ok = bot.tj.TITLES["Нормально"] not in answer and bot.tj.SIGNS["ПУЛ"][1] in answer
     failed += not ok
     print(f"{'ОК  ' if ok else 'СБОЙ'} | тадж. объявление -> {' '.join(answer.split())[:260]}", flush=True)
-    time.sleep(25)
+    time.sleep(15)
     bot.check_ad_tj = lambda ad: "[объявление]"
     bot.find_agency_tj = lambda name: f"[агентство] {name}"
     for text, want in TALKS_TJ:
@@ -96,7 +98,7 @@ def main():
         ok = verdict in (("Подозрительно", "Проверить") if kind == BAD else ("Нормально", "Проверить"))
         failed += not ok
         print(f"{'ОК  ' if ok else 'СБОЙ'} | {kind} | {name} | {verdict} | {'; '.join(reasons)}", flush=True)
-        time.sleep(25)  # лимит бесплатного тарифа: токены в минуту
+        time.sleep(15)  # лимит бесплатного тарифа: токены в минуту
     print(f"\nПройдено {len(ADS) - failed} из {len(ADS)}\n")
     talk_failed = test_talks()
     print(f"\nРазговор: пройдено {len(TALKS) - talk_failed} из {len(TALKS)}")
