@@ -35,6 +35,15 @@ def main():
     check("бесконечное перенаправление", code(links.download, "https://site.test/"), "bad")
     links.get_once = lambda u, d: (403, {}, b"")
     check("сайт не пускает", code(links.download, "https://site.test/"), "closed")
+    tries = []
+
+    def flaky(u, d):
+        tries.append(u)
+        if len(tries) == 1:
+            raise links.Dropped()
+        return 200, {"content-type": "text/html; charset=utf-8"}, "Вакансия".encode()
+    links.get_once = flaky
+    check("связь оборвалась, вторая попытка", links.download("https://site.test/"), "Вакансия")
     links.get_once = real
     for url, want in [("https://t.me/c/123/45", "closed"), ("https://t.me/+abcdef", "closed"), ("https://t.me/somechannel", "channel"),
                       ("https://www.instagram.com/p/abc/", "closed")]:

@@ -31,6 +31,12 @@ class LinkError(Exception):
         self.code = code
 
 
+class Dropped(LinkError):
+    """Связь оборвалась: можно попробовать ещё раз."""
+    def __init__(self):
+        super().__init__("bad")
+
+
 def find_link(text):
     """Ссылка, если кроме неё в сообщении почти ничего нет. В длинном объявлении ссылка - просто часть текста."""
     found = LINK.search(text)
@@ -93,13 +99,16 @@ def get_once(url, deadline):
             body = zlib.decompressobj(31).decompress(body, MAX_BYTES)
         return r.status, headers, body
     except (OSError, http.client.HTTPException, zlib.error, ValueError):
-        raise LinkError("bad") from None
+        raise Dropped() from None
 
 
 def download(url):
     deadline = time.time() + 2 * TIMEOUT
     for _ in range(MAX_HOPS):
-        status, headers, body = get_once(url, deadline)
+        try:
+            status, headers, body = get_once(url, deadline)
+        except Dropped:
+            status, headers, body = get_once(url, deadline)  # одна повторная попытка
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             url = urljoin(url, headers["location"])
             continue
