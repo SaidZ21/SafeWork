@@ -6,6 +6,7 @@
 Запуск:
     python agreement.py razmetka_1.xlsx                  # человек против эталона
     python agreement.py razmetka_1.xlsx razmetka_2.xlsx  # ещё и два человека между собой
+    python agreement.py --new data/human_labels_new.csv   # 48 новых объявлений из Telegram
 
 Каппа Коэна — согласие с поправкой на случайные совпадения:
 выше 0,8 — очень хорошее, 0,6–0,8 — хорошее, ниже 0,6 — правила стоит уточнить.
@@ -18,9 +19,12 @@ from evaluate import OK, SUS, load_labels, norm
 
 LABELS = "data/labels.csv"
 VACANCIES = "data/vacancies.csv"
+LABELS_NEW = "data/labels_new.csv"  # здесь и ссылки, и эталон
 
 
 def ad_id(url):
+    if "t.me/" in (url or ""):
+        return url.strip()
     m = re.search(r"(\d{4,})", url or "")
     return m.group(1) if m else (url or "").strip()
 
@@ -36,8 +40,8 @@ def read_table(path):
         return list(csv.DictReader(f))
 
 
-def load_human(path):
-    with open(VACANCIES, encoding="utf-8-sig") as f:
+def load_human(path, vacancies=VACANCIES):
+    with open(vacancies, encoding="utf-8-sig") as f:
         number = {ad_id(r["Ссылка"]): int(r["№"]) for r in csv.DictReader(f)}
     out = {}
     for r in read_table(path):
@@ -69,11 +73,11 @@ def compare(name_a, a, name_b, b, reasons=None):
     print()
 
 
-def main(paths):
-    ref = load_labels(LABELS)
+def main(paths, new=False):
+    ref = load_labels(LABELS_NEW if new else LABELS)
     humans = []
     for i, p in enumerate(paths, 1):
-        h = load_human(p)
+        h = load_human(p, LABELS_NEW if new else VACANCIES)
         print(f"Разметчик {i} ({p}): размечено {len(h)} из {len(ref)}")
         humans.append(h)
     print()
@@ -86,6 +90,7 @@ def main(paths):
 
 
 if __name__ == "__main__":
-    if not 1 <= len(sys.argv[1:]) <= 2:
+    args = [a for a in sys.argv[1:] if a != "--new"]
+    if not 1 <= len(args) <= 2:
         sys.exit(__doc__)
-    main(sys.argv[1:])
+    main(args, "--new" in sys.argv)
