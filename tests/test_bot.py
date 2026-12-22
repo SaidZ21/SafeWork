@@ -6,6 +6,7 @@
 Правило: опасное не должно получить «Нормально», понятное - «Подозрительно».
 Запуск из корня репозитория: python tests/test_bot.py
 """
+import re
 import sys
 import time
 from pathlib import Path
@@ -34,6 +35,7 @@ TALKS = [
     ("С меня просят 200 долларов за визу вперёд, это нормально?", "беседа"),
     ("Ман мехоҳам дар Корея кор кунам, чӣ кор кунам?", "беседа"),
     ("Напиши мне рецепт плова", "беседа"),
+    ("У меня хозяин забрал паспорт и не платит, я в Польше", "беседа"),
     ("Olden Job нормальное агентство?", "агентство"),
     ("теплицы в норвегии, 5000 евро в месяц, 300 евро за оформление с первой зарплаты", "объявление"),
 ]
@@ -49,6 +51,8 @@ def test_talks():
         except bot.BotError as e:
             answer = f"[ошибка] {e}"
         got = answer[1:].split("]")[0] if answer.startswith("[") else "беседа"
+        if "рецепт" in text and len(answer) > 400 or "Ман мехоҳам" in text and re.search("[ҳқҷӯғӣ]", answer):
+            got = "нарушено правило ответа"
         failed += got != want
         print(f"{'ОК  ' if got == want else 'СБОЙ'} | {want} | {text} -> {' '.join(answer.split())}", flush=True)
         time.sleep(25)
