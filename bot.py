@@ -48,7 +48,7 @@ START = """Салом! Я SafeWork. Помогаю не попасться на 
 
 Можно и кнопками внизу.
 
-Я программа и могу ошибаться, решение за вами. Для разговора я недолго помню последние сообщения, а отвечает внешний сервис языковой модели, он тоже может временно их хранить. Не присылайте паспорт и личные данные."""
+Я программа и могу ошибаться, решение за вами. Для разговора я недолго помню последние сообщения, а отвечают внешние сервисы языковых моделей: они могут хранить тексты и учиться на них. Не присылайте паспорт и личные данные."""
 
 BTN_CHECK, BTN_AGENCY, BTN_COUNTRY, BTN_BACK = \
     "🔎 Проверить объявление", "🏢 Найти агентство", "🌍 Правила по странам", "⬅️ Назад"
@@ -183,19 +183,34 @@ class LimitError(BotError):
     """Закончился бесплатный лимит у всех моделей."""
 
 
+def models():
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Gemini, если задан его ключ, потом остальные."""
+    out = []
+    if os.environ.get("GEMINI_API_KEY"):
+        out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
+                    os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash"))
+    if os.environ.get("LLM_API_KEY"):
+        base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        out += [(base, os.environ["LLM_API_KEY"].strip(), m.strip())
+                for m in setting("LLM_MODEL").split(",") if m.strip()]
+    return out
+
+
 def ask_model(prompt):
-    """prompt - строка или готовый список реплик. Если у модели кончился лимит, спрашивает запасную."""
+    """prompt - строка или готовый список реплик. Если модель не отвечает, спрашивает следующую."""
     messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
-    base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    models = [m.strip() for m in setting("LLM_MODEL").split(",") if m.strip()]
-    for i, model in enumerate(models):
+    queue = models()
+    if not queue:
+        raise BotError("Не задан ключ языковой модели")
+    for i, (base, key, model) in enumerate(queue):
+        last = i == len(queue) - 1
         try:
             answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages},
-                               {"Authorization": f"Bearer {setting('LLM_API_KEY')}"}, what="Языковая модель",
-                               retry=i == len(models) - 1)  # ждать есть смысл только у последней
+                               {"Authorization": f"Bearer {key}"}, what="Языковая модель",
+                               timeout=90 if last else 40, retry=last)  # ждать есть смысл только у последней
         except BotError as e:
             print(f"{model}: {e}", file=sys.stderr)
-            if i < len(models) - 1:
+            if not last:
                 continue
             if "429" in str(e):
                 raise LimitError(str(e)) from None
@@ -589,8 +604,9 @@ def check_settings():
 
 if __name__ == "__main__":
     load_env()
-    for key in ("TELEGRAM_TOKEN", "LLM_API_KEY", "LLM_MODEL"):
-        setting(key)
+    setting("TELEGRAM_TOKEN")
+    if not models():
+        setting("LLM_API_KEY")
     try:
         check_settings() if "--check" in sys.argv else run()
     except KeyboardInterrupt:

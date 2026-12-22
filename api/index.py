@@ -1,6 +1,6 @@
 """Бот на бесплатном сервере Vercel: Telegram сам присылает сюда каждое сообщение.
 
-Нужны две переменные окружения: TELEGRAM_TOKEN и LLM_API_KEY.
+Нужны переменные окружения TELEGRAM_TOKEN и LLM_API_KEY (Groq), по желанию GEMINI_API_KEY.
 После развёртывания один раз открыть главную страницу сайта: она подключит бота к Telegram.
 """
 import hashlib
@@ -36,7 +36,9 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        missing = [k for k in ("TELEGRAM_TOKEN", "LLM_API_KEY") if not os.environ.get(k)]
+        missing = [] if os.environ.get("TELEGRAM_TOKEN") else ["TELEGRAM_TOKEN"]
+        if not bot.models():
+            missing.append("LLM_API_KEY")
         if missing:
             return self.answer(500, "Не заданы переменные: " + ", ".join(missing) +
                                ". Добавьте их в Settings - Environment Variables и сделайте Redeploy.")
@@ -47,7 +49,8 @@ class handler(BaseHTTPRequestHandler):
                          allowed_updates=["message"], max_connections=4)
         except bot.BotError as e:
             return self.answer(502, f"Не получилось подключить бота. {e}")
-        self.answer(200, f"Бот включён: https://t.me/{name}")
+        names = ", ".join(m for _, _, m in bot.models())
+        self.answer(200, f"Бот включён: https://t.me/{name}\nМодели по порядку: {names}")
 
     def do_POST(self):
         given = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
