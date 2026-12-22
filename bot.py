@@ -394,6 +394,8 @@ def check_ad_tj(ad):
     words = re.findall(r"\w+", found.group(1).upper()) if found else []
     codes = [by_plain[w.translate(plain)] for w in words if w.translate(plain) in by_plain]
     codes = [c for c in codes if c != "ДИГАР"] or guess_codes(reasons)
+    if verdict == "Проверить" and "МАОШ" not in codes and not PAY.search(ad):
+        codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     if verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
     blocks = [tj.TITLES[verdict]]
@@ -402,6 +404,8 @@ def check_ad_tj(ad):
     else:
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
             "- " + tj.SIGNS[c][1] for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
+        if not codes and reasons:  # готового текста нет: лучше объяснить по-русски, чем не объяснить
+            blocks.append(tj.IN_RUSSIAN + "\n" + "\n".join("- " + r for r in reasons[:3]))
     if agency and country in registry.AUTO:
         blocks.append(look_up_tj(agency, [country]) + "\n" + tj.AGENCY_NOTE)
     if country:
