@@ -257,8 +257,19 @@ def look_up(name, countries, separate=False):
     return out if separate else "\n".join(out)
 
 
+FREE_MAIL = re.compile(r"@\s*(gmail|hotmail|outlook|yahoo|mail|bk|list|inbox|yandex|ya|rambler|ukr|proton|protonmail|icloud)\.\w+", re.I)
+
+
+def free_mail(ad):
+    """Почта на бесплатном сервисе. Модель иногда её не замечает, поэтому проверяет код."""
+    return FREE_MAIL.search(ad) is not None
+
+
 def check_ad(ad):
     verdict, reasons, agency, country = parse_answer(ask_model(build_prompt(ad)))
+    if verdict == "Нормально" and free_mail(ad):
+        verdict = "Проверить"
+        reasons = ["почему почта на бесплатном сервисе, а не на сайте компании: сверьте её с официальным сайтом"]
     blocks = [TITLES[verdict]]
     if reasons:
         blocks.append(SUBTITLES[verdict] + "\n" + "\n".join("- " + r for r in reasons[:5]))
@@ -274,15 +285,17 @@ def check_ad(ad):
 
 # ---------- Таджикский: модель понимает, а отвечает готовый текст из texts_tj.py ----------
 
-TJ_WORDS = {"ман", "маро", "мехохам", "мехоҳам", "барои", "шумо", "аст", "нест", "хаст", "кунам", "мекунам",
-            "чи", "чихел", "дорам", "рахмат", "ташаккур", "мепурсанд", "мегуянд", "кор", "пул", "медиханд", "ин", "кучо"}
+TJ_SURE = {"аст", "барои", "мехохам", "мекунам", "мепурсанд", "мегуянд", "медиханд", "боэътимод", "бовар",
+           "ташаккур", "чихел", "хориҷа", "агентии", "ширкати", "намедиханд", "кардан"}
+TJ_WORDS = {"ман", "маро", "шумо", "нест", "хаст", "кунам", "чи", "хел", "дорам", "рахмат", "кор", "пул", "ин", "кучо", "хуб"}
 
 
 def is_tajik(text):
     low = text.lower()
     if re.search("[ӣӯҷ]", low) or (re.search("[қғҳ]", low) and "ў" not in low):
         return True
-    return len(TJ_WORDS & set(re.findall(r"[а-яё]+", low))) >= 2
+    words = set(re.findall(r"[а-яёъ]+", low))
+    return bool(TJ_SURE & words) or len(TJ_WORDS & words) >= 2
 
 
 _lang = {}
@@ -331,6 +344,8 @@ def check_ad_tj(ad):
     by_plain = {c.translate(plain): c for c in tj.SIGNS}
     words = re.findall(r"\w+", found.group(1).upper()) if found else []
     codes = [by_plain[w.translate(plain)] for w in words if w.translate(plain) in by_plain]
+    if verdict == "Нормально" and free_mail(ad):
+        verdict, codes = "Проверить", ["НОМ"]
     blocks = [tj.TITLES[verdict]]
     if verdict == "Нормально":
         blocks.append(tj.SUBTITLES[verdict])

@@ -80,7 +80,10 @@ def test_tajik():
     bot.check_ad_tj = lambda ad: "[объявление]"
     bot.find_agency_tj = lambda name: f"[агентство] {name}"
     for text, want in TALKS_TJ:
-        answer = bot.talk_tj(text)
+        try:
+            answer = bot.talk_tj(text)
+        except bot.BotError as e:
+            answer = f"[ошибка] {e}"
         ok = bot.is_tajik(text) and answer.startswith(want)
         failed += not ok
         print(f"{'ОК  ' if ok else 'СБОЙ'} | тадж. | {text} -> {' '.join(answer.split())[:90]}", flush=True)
@@ -93,6 +96,8 @@ def main():
     for kind, name, ad in ADS:
         try:
             verdict, reasons, _, _ = bot.parse_answer(bot.ask_model(bot.build_prompt(ad)))
+            if verdict == "Нормально" and bot.free_mail(ad):
+                verdict = "Проверить"
         except bot.BotError as e:
             verdict, reasons = f"ошибка ({e})", []
         ok = verdict in (("Подозрительно", "Проверить") if kind == BAD else ("Нормально", "Проверить"))
