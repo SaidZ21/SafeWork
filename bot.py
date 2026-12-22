@@ -29,6 +29,9 @@ from pathlib import Path
 import check_registry as registry
 import texts_tj as tj
 
+# справки по странам: в Telegram строки переносятся сами
+COUNTRY_INFO = {c: re.sub(r"\n  +", " ", t) for c, t in registry.INFO.items()}
+
 HERE = Path(__file__).resolve().parent
 LONG_AD = 350               # такой длинный текст сразу проверяется как объявление
 HISTORY = 6                 # сколько последних реплик помнить в разговоре
@@ -99,7 +102,7 @@ CHAT = """Ты - SafeWork, Telegram-бот, который помогает гр
 - Если человек уже в беде (отобрали паспорт, удерживают, не платят, угрожают) - посоветуй срочно обратиться в местную полицию и посольство Таджикистана в этой стране и сообщить близким, где он находится.
 
 Справка:
-""" + "\n\n".join(registry.INFO.values())
+""" + "\n\n".join(COUNTRY_INFO.values())
 
 CHAT_TJ = """Прочитай сообщение человека, который ищет работу за рубежом. Оно может быть на таджикском (иногда без букв ғ, ӣ, қ, ӯ, ҳ, ҷ) или на русском. Ответь ровно одной строкой, одним из вариантов, без пояснений:
 
@@ -176,17 +179,32 @@ def telegram(method, timeout=30, **params):
                      timeout=timeout, what="Telegram")["result"]
 
 
+class LimitError(BotError):
+    """Закончился бесплатный лимит у всех моделей."""
+
+
 def ask_model(prompt):
-    """prompt - строка или готовый список реплик."""
+    """prompt - строка или готовый список реплик. Если у модели кончился лимит, спрашивает запасную."""
     messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
     base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    answer = post_json(f"{base}/chat/completions",
-                       {"model": setting("LLM_MODEL"), "messages": messages},
-                       {"Authorization": f"Bearer {setting('LLM_API_KEY')}"}, what="Языковая модель")
-    try:
-        return answer["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError):
-        raise BotError("Языковая модель: непонятный ответ") from None
+    models = [m.strip() for m in setting("LLM_MODEL").split(",") if m.strip()]
+    for i, model in enumerate(models):
+        try:
+            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages},
+                               {"Authorization": f"Bearer {setting('LLM_API_KEY')}"}, what="Языковая модель",
+                               retry=i == len(models) - 1)  # ждать есть смысл только у последней
+        except BotError as e:
+            print(f"{model}: {e}", file=sys.stderr)
+            if i < len(models) - 1:
+                continue
+            if "429" in str(e):
+                raise LimitError(str(e)) from None
+            raise
+        try:
+            text = answer["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError):
+            raise BotError("Языковая модель: непонятный ответ") from None
+        return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
 # ---------- Проверка объявления ----------
@@ -277,7 +295,7 @@ def check_ad(ad):
                       "\nРеестр не доказывает, что объявление от этой компании: сверьте телефон и почту "
                       "с её официальным сайтом. Прямого работодателя в реестре агентств может не быть.")
     if country:
-        blocks.append("Как проверить. " + registry.INFO[country])
+        blocks.append("Как проверить. " + COUNTRY_INFO[country])
     blocks.append(REMINDER)
     return "\n\n".join(blocks)
 
@@ -365,7 +383,7 @@ def find_agency_tj(name):
 
 
 def talk_tj(text):
-    if len(text) >= LONG_AD:
+    if looks_like_ad(text):
         return check_ad_tj(text)
     answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}]).strip()
     found = re.match(r"\W*(\w+)[\s|:*-]*(.*)", answer)
@@ -451,9 +469,19 @@ def find_agency(name):
     return f"Ищу «{name}» в официальных реестрах.\n\n" + look_up(name, registry.AUTO) + "\n\n" + registry.NOTE
 
 
+JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набор|набира|приглаша|оклад|зарплат|график|смен[аы]|опыт", re.I)
+PAY = re.compile(r"\d[\d .,]*\s*(евро|€|\$|usd|eur|доллар|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|aed|дирхам|тыс)", re.I)
+
+
+def looks_like_ad(text):
+    """Явное объявление проверяется сразу, без лишнего запроса к модели."""
+    return len(text) >= LONG_AD or (len(text) >= 100 and "?" not in text
+                                    and len(set(JOB.findall(text.lower()))) >= 2 and PAY.search(text) is not None)
+
+
 def talk(text, chat_id):
     """Обычный разговор. Модель сама решает: это объявление, вопрос об агентстве или беседа."""
-    if len(text) >= LONG_AD:
+    if looks_like_ad(text):
         return check_ad(text)
     answer = ask_model([{"role": "system", "content": CHAT}, *recall(chat_id),
                         {"role": "user", "content": hide_personal(text)}]).strip()
@@ -489,8 +517,8 @@ def reply_to(text, chat_id, question=""):
     if text == BTN_COUNTRY or (command == "/country" and not rest):
         return "Куда собираетесь? Выберите страну.", COUNTRIES
     code = CODE_BY_NAME.get(text.lower()) or (rest.upper() if command == "/country" else None)
-    if code in registry.INFO:
-        return registry.INFO[code], COUNTRIES
+    if code in COUNTRY_INFO:
+        return COUNTRY_INFO[code], COUNTRIES
     if text == BTN_AGENCY or (command == "/agency" and not rest):
         return ASK_AGENCY, {"force_reply": True, "input_field_placeholder": "Название агентства"}
     if not allowed(chat_id):
@@ -518,6 +546,9 @@ def handle(message):
         print(f"ошибка: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
         answer, markup = ("Не получилось ответить, попробуйте чуть позже. Если вы прислали объявление, "
                           "это не значит, что оно безопасно.\n\n" + REMINDER), MAIN
+        if isinstance(e, LimitError):
+            answer = "Сейчас слишком много запросов, бесплатный лимит проверок закончился. Попробуйте через несколько часов. " \
+                     "Поиск агентства по кнопке работает.\n\n" + REMINDER
         if speaks_tajik(text, chat_id):
             answer, markup = tj.FAILED + "\n\n" + tj.REMINDER, MAIN_TJ
     try:
