@@ -1,8 +1,11 @@
-# Проверка бота по кнопке: Telegram отвечает, модель отвечает, реестр находится.
+# Проверка бота по кнопке и при изменении его кода: Telegram отвечает, модель отвечает, реестр находится.
 # Ключи берутся из Settings - Secrets and variables - Actions и в журнале не видны.
 name: Проверка бота
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [bot.py, check_registry.py, prompt.md, .github/workflows/check-bot.yml]
 permissions:
   contents: read
 jobs:
