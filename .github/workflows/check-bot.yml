@@ -1,0 +1,22 @@
+# Проверка бота по кнопке: Telegram отвечает, модель отвечает, реестр находится.
+# Ключи берутся из Settings - Secrets and variables - Actions и в журнале не видны.
+name: Проверка бота
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python bot.py --check
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: openai/gpt-oss-120b
+          LLM_BASE_URL: https://api.groq.com/openai/v1
