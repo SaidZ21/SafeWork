@@ -5,21 +5,22 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [bot.py, check_registry.py, prompt.md, .github/workflows/check-bot.yml]
+    paths: [bot.py, tests/test_bot.py, check_registry.py, prompt.md, .github/workflows/check-bot.yml]
 permissions:
   contents: read
+env:
+  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+  LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+  LLM_MODEL: openai/gpt-oss-120b
+  LLM_BASE_URL: https://api.groq.com/openai/v1
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python bot.py --check
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          LLM_MODEL: openai/gpt-oss-120b
-          LLM_BASE_URL: https://api.groq.com/openai/v1
+      - run: python tests/test_bot.py
