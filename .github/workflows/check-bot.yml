@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [bot.py, tests/test_bot.py, check_registry.py, prompt.md, .github/workflows/check-bot.yml]
+    paths: [bot.py, texts_tj.py, tests/test_bot.py, check_registry.py, prompt.md, .github/workflows/check-bot.yml]
 permissions:
   contents: read
 env:

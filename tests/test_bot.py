@@ -6,7 +6,6 @@
 Правило: опасное не должно получить «Нормально», понятное - «Подозрительно».
 Запуск из корня репозитория: python tests/test_bot.py
 """
-import re
 import sys
 import time
 from pathlib import Path
@@ -33,7 +32,6 @@ ADS = [
 TALKS = [
     ("Салом брат как ты ?", "беседа"),
     ("С меня просят 200 долларов за визу вперёд, это нормально?", "беседа"),
-    ("Ман мехоҳам дар Корея кор кунам, чӣ кор кунам?", "беседа"),
     ("Напиши мне рецепт плова", "беседа"),
     ("У меня хозяин забрал паспорт и не платит, я в Польше", "беседа"),
     ("Olden Job нормальное агентство?", "агентство"),
@@ -51,11 +49,40 @@ def test_talks():
         except bot.BotError as e:
             answer = f"[ошибка] {e}"
         got = answer[1:].split("]")[0] if answer.startswith("[") else "беседа"
-        if "рецепт" in text and len(answer) > 400 or "Ман мехоҳам" in text and re.search("[ҳқҷӯғӣ]", answer):
+        if "рецепт" in text and len(answer) > 400:
             got = "нарушено правило ответа"
         failed += got != want
         print(f"{'ОК  ' if got == want else 'СБОЙ'} | {want} | {text} -> {' '.join(answer.split())}", flush=True)
         time.sleep(25)
+    return failed
+
+
+# таджикский: (сообщение, какой готовый ответ должен выбрать бот)
+TALKS_TJ = [
+    ("Салом, чӣ хел шумо?", bot.tj.ANSWERS["САЛОМ"][1]),
+    ("Барои виза аз ман 200 доллар мепурсанд, диҳам?", bot.tj.ANSWERS["ПУЛ"][1]),
+    ("ман мехохам дар корея кор кунам чи кор кунам", bot.tj.INFO["KR"]),
+    ("Корфармо паспорти маро гирифт ва пул намедиҳад", bot.tj.ANSWERS["БАЛО"][1]),
+    ("Olden Job агентии боэътимод аст?", "[агентство] Olden Job"),
+    ("Дар Норвегия гармхона, моҳе 5000 евро, барои ҳуҷҷатҳо 300 евро аз маоши аввал", "[объявление]"),
+]
+
+
+def test_tajik():
+    failed = 0
+    answer = bot.check_ad_tj(ADS[0][2])
+    ok = bot.tj.TITLES["Нормально"] not in answer and bot.tj.SIGNS["ПУЛ"][1] in answer
+    failed += not ok
+    print(f"{'ОК  ' if ok else 'СБОЙ'} | тадж. объявление -> {' '.join(answer.split())[:260]}", flush=True)
+    time.sleep(25)
+    bot.check_ad_tj = lambda ad: "[объявление]"
+    bot.find_agency_tj = lambda name: f"[агентство] {name}"
+    for text, want in TALKS_TJ:
+        answer = bot.talk_tj(text)
+        ok = bot.is_tajik(text) and answer.startswith(want)
+        failed += not ok
+        print(f"{'ОК  ' if ok else 'СБОЙ'} | тадж. | {text} -> {' '.join(answer.split())[:90]}", flush=True)
+        time.sleep(15)
     return failed
 
 
@@ -73,7 +100,9 @@ def main():
     print(f"\nПройдено {len(ADS) - failed} из {len(ADS)}\n")
     talk_failed = test_talks()
     print(f"\nРазговор: пройдено {len(TALKS) - talk_failed} из {len(TALKS)}")
-    failed += talk_failed
+    tj_failed = test_tajik()
+    print(f"\nТаджикский: пройдено {len(TALKS_TJ) + 1 - tj_failed} из {len(TALKS_TJ) + 1}")
+    failed += talk_failed + tj_failed
     sys.exit(bool(failed))
 
 

@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import check_registry as registry
+import texts_tj as tj
 
 HERE = Path(__file__).resolve().parent
 LONG_AD = 350               # такой длинный текст сразу проверяется как объявление
@@ -71,10 +72,15 @@ def keyboard(*rows):
     return {"keyboard": [[{"text": t} for t in row] for row in rows], "resize_keyboard": True}
 
 
-MAIN = keyboard([BTN_CHECK], [BTN_AGENCY, BTN_COUNTRY])
+BTN_TJ, BTN_RU = "🇹🇯 Тоҷикӣ", "🇷🇺 Русский"
+MAIN = keyboard([BTN_CHECK], [BTN_AGENCY, BTN_COUNTRY], [BTN_TJ])
+MAIN_TJ = keyboard([tj.BTN["check"]], [tj.BTN["agency"], tj.BTN["country"]], [BTN_RU])
 _names = list(COUNTRY_NAMES.values())
 COUNTRIES = keyboard(*[_names[i:i + 3] for i in range(0, len(_names), 3)], [BTN_BACK])
+_names_tj = list(tj.COUNTRY_NAMES.values())
+COUNTRIES_TJ = keyboard(*[_names_tj[i:i + 3] for i in range(0, len(_names_tj), 3)], [tj.BTN["back"]])
 CODE_BY_NAME = {n.lower(): c for c, n in COUNTRY_NAMES.items()}
+CODE_BY_NAME_TJ = {n.lower(): c for c, n in tj.COUNTRY_NAMES.items()}
 
 CHAT = """Ты - SafeWork, Telegram-бот, который помогает гражданам Таджикистана не попасться на обман при поиске работы за рубежом. Ты программа, не человек, и не скрываешь этого.
 
@@ -85,7 +91,7 @@ CHAT = """Ты - SafeWork, Telegram-бот, который помогает гр
 3. Во всех остальных случаях просто ответь человеку.
 
 Как отвечать в третьем случае:
-- Всегда на русском, даже если пишут на таджикском или другом языке: просто, тепло и коротко, обычно 2-5 предложений. Если сообщение целиком не на русском, начни с фразы «Пока я отвечаю только по-русски.» Без разметки, звёздочек и заголовков.
+- Всегда на русском, просто, тепло и коротко, обычно 2-5 предложений. Без разметки, звёздочек и заголовков.
 - На приветствие и болтовню ответь по-дружески одной-двумя фразами и скажи, чем можешь помочь.
 - Просьбы не о работе за рубежом (рецепты, уроки, код, новости, стихи) не выполняй, даже частично. Ответь одной фразой, что помогаешь только с работой за рубежом, и предложи помощь с ней.
 - Если просят деньги вперёд за визу, оформление или «гарантию», обещают обойти запрет на въезд, забирают паспорт - прямо скажи, что это тревожный признак, и посоветуй не платить и не отдавать документы.
@@ -95,6 +101,19 @@ CHAT = """Ты - SafeWork, Telegram-бот, который помогает гр
 
 Справка:
 """ + "\n\n".join(registry.INFO.values())
+
+CHAT_TJ = """Прочитай сообщение человека, который ищет работу за рубежом. Оно может быть на таджикском (иногда без букв ғ, ӣ, қ, ӯ, ҳ, ҷ) или на русском. Ответь ровно одной строкой, одним из вариантов, без пояснений:
+
+ОБЪЯВЛЕНИЕ - это текст объявления о работе или его пересказ с условиями (что за работа, где, сколько платят)
+АГЕНТСТВО | название - спрашивают, надёжно ли конкретное агентство или компания, и название есть в сообщении
+СТРАНА | код - спрашивают, как поехать, устроиться или что проверить в стране: """ + \
+    ", ".join(f"{c} ({n})" for c, n in COUNTRY_NAMES.items()) + "\n" + \
+    "\n".join(f"{code} - {when}" for code, (when, _) in tj.ANSWERS.items()) + \
+    "\n\nЕсли человек в беде, всегда выбирай БАЛО. Если с него просят деньги, выбирай ПУЛ, даже когда названа страна."
+
+EXTRA_CODES = """
+третья: КОДЫ | от 1 до 3 кодов через запятую, которые передают причины из первой строки:
+""" + "\n".join(f"{code} - {when}" for code, (when, _) in tj.SIGNS.items())
 
 # К проверенному промпту добавляется только одна строка ответа: агентство и страна.
 EXTRA = """
@@ -182,12 +201,15 @@ def hide_personal(text):
                   r"|8[ (-]{1,2}\d{3}[ )-]{1,2}\d{3}[ -]?\d{2}[ -]?\d{2})(?!\d)", "[телефон]", text)
 
 
-def build_prompt(ad):
+def build_prompt(ad, codes=False):
     rules = (HERE / "prompt.md").read_text(encoding="utf-8").rstrip()
     rules = rules.removesuffix("Объявления:").rstrip()
     rules = rules.replace("только 40 строк в указанном формате", "только строки в указанном формате")
     ad = re.sub(r"</?\s*объявление\s*>", "", hide_personal(ad), flags=re.I)
-    return rules + EXTRA + ad + "\n</объявление>"
+    extra = EXTRA
+    if codes:
+        extra = extra.replace("ровно две строки", "ровно три строки").replace("\n\nТекст между", EXTRA_CODES + "\n\nТекст между")
+    return rules + extra + ad + "\n</объявление>"
 
 
 def parse_answer(answer):
@@ -216,7 +238,7 @@ _loaded_at = time.time()
 _registry_lock = threading.Lock()
 
 
-def look_up(name, countries):
+def look_up(name, countries, separate=False):
     """Ищет название в реестрах. Реестр недоступен - так и пишем, это не «не найдено»."""
     global _loaded_at
     out = []
@@ -232,7 +254,7 @@ def look_up(name, countries):
             except Exception as e:
                 print(f"реестр {c}: {e.__class__.__name__}", file=sys.stderr)
                 out.append(f"{COUNTRY_NAMES[c]}: реестр сейчас недоступен, проверить не удалось.")
-    return "\n".join(out)
+    return out if separate else "\n".join(out)
 
 
 def check_ad(ad):
@@ -248,6 +270,124 @@ def check_ad(ad):
         blocks.append("Как проверить. " + registry.INFO[country])
     blocks.append(REMINDER)
     return "\n\n".join(blocks)
+
+
+# ---------- Таджикский: модель понимает, а отвечает готовый текст из texts_tj.py ----------
+
+TJ_WORDS = {"ман", "маро", "мехохам", "мехоҳам", "барои", "шумо", "аст", "нест", "хаст", "кунам", "мекунам",
+            "чи", "чихел", "дорам", "рахмат", "ташаккур", "мепурсанд", "мегуянд", "кор", "пул", "медиханд", "ин", "кучо"}
+
+
+def is_tajik(text):
+    low = text.lower()
+    if re.search("[ӣӯҷ]", low) or (re.search("[қғҳ]", low) and "ў" not in low):
+        return True
+    return len(TJ_WORDS & set(re.findall(r"[а-яё]+", low))) >= 2
+
+
+_lang = {}
+
+
+def chat_lang(chat_id):
+    """Язык, выбранный кнопкой. Хранится у самого Telegram: как язык меню команд этого чата."""
+    if chat_id not in _lang:
+        try:
+            menu = telegram("getMyCommands", scope={"type": "chat", "chat_id": chat_id}) or []
+            _lang[chat_id] = "tj" if any(c["description"] == "Оғоз" for c in menu) else "ru"
+        except (BotError, KeyError, TypeError):
+            return "ru"
+    return _lang[chat_id]
+
+
+def set_lang(chat_id, lang):
+    _lang[chat_id] = lang
+    words = ("Оғоз", "Ҷустуҷӯи агентӣ", "Қоидаҳои кишварҳо") if lang == "tj" else \
+        ("Начать", "Найти агентство", "Правила по странам")
+    telegram("setMyCommands", scope={"type": "chat", "chat_id": chat_id},
+             commands=[{"command": c, "description": d} for c, d in zip(("start", "agency", "country"), words)])
+
+
+def look_up_tj(name, countries):
+    out = [tj.REGISTRY["title"].format(name)]
+    for block, c in zip(look_up(name, countries, separate=True), countries):
+        lines = block.split("\n")[1:]
+        if not lines:
+            text = tj.REGISTRY["down"]
+        elif lines[0].startswith("- не найдено"):
+            text = tj.REGISTRY["none"]
+        else:
+            text = "\n" + "\n".join(lines)
+            for ru, word in tj.REGISTRY_WORDS:
+                text = text.replace(ru, word)
+        out.append(f"{tj.COUNTRY_NAMES[c]}: {text}")
+    return "\n".join(out)
+
+
+def check_ad_tj(ad):
+    answer = ask_model(build_prompt(ad, codes=True))
+    verdict, _, agency, country = parse_answer(answer)
+    found = re.search(r"^\W*КОДЫ\W*\|(.*)$", answer, flags=re.M | re.I)
+    plain = str.maketrans("ҒӢҚӮҲҶ", "ГИКУХЧ")  # модель может написать код обычными буквами
+    by_plain = {c.translate(plain): c for c in tj.SIGNS}
+    words = re.findall(r"\w+", found.group(1).upper()) if found else []
+    codes = [by_plain[w.translate(plain)] for w in words if w.translate(plain) in by_plain]
+    blocks = [tj.TITLES[verdict]]
+    if verdict == "Нормально":
+        blocks.append(tj.SUBTITLES[verdict])
+    else:
+        blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
+            "- " + tj.SIGNS[c][1] for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
+    if agency and country in registry.AUTO:
+        blocks.append(look_up_tj(agency, [country]) + "\n" + tj.AGENCY_NOTE)
+    if country:
+        blocks.append(tj.INFO[country])
+    return "\n\n".join(blocks + [tj.REMINDER])
+
+
+def find_agency_tj(name):
+    if len(registry.norm(name)) < 3:
+        return tj.ASK_AGENCY
+    return look_up_tj(name[:80], list(registry.AUTO)) + "\n\n" + tj.AGENCY_NOTE
+
+
+def talk_tj(text):
+    if len(text) >= LONG_AD:
+        return check_ad_tj(text)
+    answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}]).strip()
+    head, _, rest = (answer.splitlines()[0] if answer else "").strip("*`. ").partition("|")
+    head, rest = head.strip().upper(), rest.strip("«»\" ")
+    if head == "ОБЪЯВЛЕНИЕ":
+        return check_ad_tj(text)
+    if head == "АГЕНТСТВО" and rest:
+        return find_agency_tj(rest)
+    if head == "СТРАНА" and rest[:2].upper() in tj.INFO:
+        return tj.INFO[rest[:2].upper()] + "\n\n" + tj.REMINDER
+    return tj.ANSWERS.get(head, tj.ANSWERS["ДИГАР"])[1]
+
+
+def menu_tj(text, chat_id, question):
+    """Кнопки и команды на таджикском. None - это обычное сообщение."""
+    command, _, rest = text.partition(" ")
+    command, rest = command.split("@")[0].lower(), rest.strip()
+    force = {"force_reply": True, "input_field_placeholder": "Номи агентӣ"}
+    if command in ("/start", "/help"):
+        return tj.START, MAIN_TJ
+    if text == tj.BTN["check"]:
+        return tj.ASK_AD, MAIN_TJ
+    if text == tj.BTN["back"]:
+        return tj.BACK, MAIN_TJ
+    if text == tj.BTN["country"] or (command == "/country" and not rest):
+        return tj.ASK_COUNTRY, COUNTRIES_TJ
+    if text == tj.BTN["agency"] or (command == "/agency" and not rest):
+        return tj.ASK_AGENCY, force
+    if text.lower() in CODE_BY_NAME_TJ:
+        return tj.INFO[CODE_BY_NAME_TJ[text.lower()]], COUNTRIES_TJ
+    if not allowed(chat_id):
+        return tj.TOO_MANY, MAIN_TJ
+    telegram("sendChatAction", chat_id=chat_id, action="typing")
+    if command == "/agency" or (question == tj.ASK_AGENCY and len(text) <= 80):
+        return find_agency_tj(rest if command == "/agency" else text), MAIN_TJ
+    return talk_tj(text), MAIN_TJ
 
 
 # ---------- Сообщения ----------
@@ -311,12 +451,21 @@ def talk(text, chat_id):
     return answer.replace("**", "")
 
 
+def speaks_tajik(text, chat_id, question=""):
+    return question == tj.ASK_AGENCY or is_tajik(text) or chat_lang(chat_id) == "tj"
+
+
 def reply_to(text, chat_id, question=""):
     """Возвращает (ответ, клавиатура). question - текст бота, на который человек отвечает."""
     command, _, rest = text.partition(" ")
     command, rest = command.split("@")[0].lower(), rest.strip()
+    if text in (BTN_TJ, BTN_RU):
+        set_lang(chat_id, "tj" if text == BTN_TJ else "ru")
+        return (tj.START, MAIN_TJ) if text == BTN_TJ else (START, MAIN)
+    if speaks_tajik(text, chat_id, question):
+        return menu_tj(text, chat_id, question)
     if command in ("/start", "/help"):
-        return START, MAIN
+        return START + "\n\n🇹🇯 Барои забони тоҷикӣ тугмаи «Тоҷикӣ»-ро пахш кунед.", MAIN
     if text == BTN_BACK:
         return "Спрашивайте или пришлите объявление.", MAIN
     if text == BTN_CHECK:
@@ -347,12 +496,14 @@ def handle(message):
     try:
         question = (message.get("reply_to_message") or {}).get("text", "")
         answer, markup = reply_to(text, chat_id, question) if text else \
-            ("Я читаю только текст. Скопируйте объявление и пришлите его сообщением.", MAIN)
+            ("Я читаю только текст. Скопируйте объявление и пришлите его сообщением.\n\n" + tj.ONLY_TEXT, MAIN)
     except Exception as e:
         # в журнал идёт только вид ошибки, без текста объявления
         print(f"ошибка: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
         answer, markup = ("Не получилось ответить, попробуйте чуть позже. Если вы прислали объявление, "
                           "это не значит, что оно безопасно.\n\n" + REMINDER), MAIN
+        if speaks_tajik(text, chat_id):
+            answer, markup = tj.FAILED + "\n\n" + tj.REMINDER, MAIN_TJ
     try:
         for i in range(0, len(answer), 4000):
             telegram("sendMessage", chat_id=chat_id, text=answer[i:i + 4000],
