@@ -28,6 +28,7 @@ from pathlib import Path
 
 import check_registry as registry
 import links
+import stats
 import texts_tj as tj
 
 # справки по странам: в Telegram строки переносятся сами
@@ -49,7 +50,7 @@ START = """Салом! Я SafeWork. Помогаю не попасться на 
 
 Можно и кнопками внизу.
 
-Я программа и могу ошибаться, решение за вами. Для разговора я недолго помню последние сообщения, а отвечают внешние сервисы языковых моделей: они могут хранить тексты и учиться на них. Не присылайте паспорт и личные данные."""
+Я программа и могу ошибаться, решение за вами. Для разговора я недолго помню последние сообщения, а отвечают внешние сервисы языковых моделей: они могут хранить тексты и учиться на них. Число посетителей считается анонимно. Не присылайте паспорт и личные данные."""
 
 BTN_CHECK, BTN_AGENCY, BTN_COUNTRY, BTN_BACK = \
     "🔎 Проверить объявление", "🏢 Найти агентство", "🌍 Правила по странам", "⬅️ Назад"
@@ -612,6 +613,8 @@ def reply_to(text, chat_id, question=""):
     """Возвращает (ответ, клавиатура). question - текст бота, на который человек отвечает."""
     command, _, rest = text.partition(" ")
     command, rest = command.split("@")[0].lower(), rest.strip()
+    if command == "/stats":
+        return stats.report(chat_id), MAIN
     if text in (BTN_TJ, BTN_RU):
         set_lang(chat_id, "tj" if text == BTN_TJ else "ru")
         return (tj.START, MAIN_TJ) if text == BTN_TJ else (START, MAIN)
@@ -666,6 +669,8 @@ def handle(message):
                      link_preview_options={"is_disabled": True}, reply_markup=markup)
     except BotError as e:
         print(f"не отправлено: {e}", file=sys.stderr)
+    if not text.startswith("/stats"):
+        stats.count(chat_id, answer, linked=bool(links.find_link(text)))
 
 
 def run():

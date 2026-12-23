@@ -1,0 +1,90 @@
+"""Анонимный счётчик: сколько людей пользуется ботом и какие ответы они получают.
+
+Не сохраняются тексты, имена и номера чатов. Люди считаются через HyperLogLog в Redis: база хранит
+только отпечаток для подсчёта уникальных посетителей, восстановить из него людей нельзя. Поэтому число
+людей приблизительное, обычно с точностью около 1%.
+
+Нужна база Redis с доступом по REST (Upstash). Без неё бот работает как обычно, просто ничего не считает.
+"""
+import hashlib
+import hmac
+import os
+import re
+import sys
+import time
+
+DAY = 24 * 3600
+KEEP = 90 * DAY           # подневная статистика удаляется через 90 дней
+OFFSET = 5 * 3600         # сутки считаются по Душанбе
+VERDICTS = {"🔴": "red", "🟡": "yellow", "🟢": "green"}
+
+
+def database():
+    """(адрес, ключ) базы из переменных окружения или None. Vercel может добавить к именам свою приставку."""
+    for end in ("KV_REST_API", "REDIS_REST"):
+        for name, url in os.environ.items():
+            if name.endswith(end + "_URL") and url.startswith("https://"):
+                token = os.environ.get(name[:-3] + "TOKEN")
+                if token:
+                    return url.rstrip("/"), token
+    return None
+
+
+def owner():
+    return os.environ.get("OWNER_ID", "").strip()
+
+
+def run(commands, timeout=4):
+    import bot
+    url, token = database()
+    rows = bot.post_json(url + "/pipeline", commands, {"Authorization": "Bearer " + token},
+                         timeout=timeout, what="счётчик", retry=False)
+    if any("error" in r for r in rows):
+        raise bot.BotError("счётчик: база вернула ошибку")
+    return [r["result"] for r in rows]
+
+
+def day(shift=0):
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + OFFSET - shift * DAY))
+
+
+def kind(answer):
+    """Вердикт по заголовку ответа. Для обычного разговора - talk."""
+    found = re.search("^(🔴|🟡|🟢)", answer[:600], re.M)
+    return VERDICTS[found.group(1)] if found else "talk"
+
+
+def count(chat_id, answer, linked=False):
+    """Добавляет одно обращение. Сообщения владельца не считаются. Сбой счётчика не мешает боту."""
+    if not database() or str(chat_id) == owner():
+        return
+    person = hmac.new(os.environ.get("TELEGRAM_TOKEN", "").encode(), str(chat_id).encode(), hashlib.sha256).hexdigest()
+    today = day()
+    commands = [["PFADD", "sw:people", person], ["PFADD", "sw:people:" + today, person],
+                ["EXPIRE", "sw:people:" + today, KEEP], ["EXPIRE", "sw:day:" + today, KEEP]]
+    for field in ["all", kind(answer)] + (["link"] if linked else []):
+        commands[:0] = [["HINCRBY", "sw:total", field, 1], ["HINCRBY", "sw:day:" + today, field, 1]]
+    try:
+        run(commands)
+    except Exception as e:
+        print(f"счётчик: {e.__class__.__name__}", file=sys.stderr)
+
+
+def report(chat_id):
+    """Ответ на /stats."""
+    if not owner() or str(chat_id) != owner():
+        return f"Статистику видит только владелец бота. Ваш номер в Telegram: {chat_id}"
+    if not database():
+        return "База для счётчика ещё не подключена."
+    week = [day(i) for i in range(7)]
+    total, today, people, people_today, people_week = run([
+        ["HGETALL", "sw:total"], ["HGETALL", "sw:day:" + week[0]], ["PFCOUNT", "sw:people"],
+        ["PFCOUNT", "sw:people:" + week[0]], ["PFCOUNT"] + ["sw:people:" + d for d in week]], timeout=10)
+
+    def block(title, rows, count):
+        n = {k: int(v) for k, v in zip(rows[::2], rows[1::2])}
+        checks = sum(n.get(v, 0) for v in VERDICTS.values())
+        return (f"{title}\nЛюдей: {count}\nСообщений: {n.get('all', 0)}\nПроверок объявлений: {checks}\n"
+                f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}")
+    return "\n\n".join([block("ВСЕГО", total or [], people), block("СЕГОДНЯ", today or [], people_today),
+                        f"Людей за 7 дней: {people_week}", "Ваши собственные сообщения не считаются."])
