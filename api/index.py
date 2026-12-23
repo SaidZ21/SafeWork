@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot  # noqa: E402
+import stats  # noqa: E402
 
 os.environ.setdefault("LLM_MODEL", "openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b")
 os.environ.setdefault("LLM_BASE_URL", "https://api.groq.com/openai/v1")
@@ -50,7 +51,7 @@ class handler(BaseHTTPRequestHandler):
         except bot.BotError as e:
             return self.answer(502, f"Не получилось подключить бота. {e}")
         names = ", ".join(m for _, _, m in bot.models())
-        self.answer(200, f"Бот включён: https://t.me/{name}\nМодели по порядку: {names}")
+        self.answer(200, f"Бот включён: https://t.me/{name}\nМодели по порядку: {names}\nСчётчик: {stats.state()}")
 
     def do_POST(self):
         given = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")

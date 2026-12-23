@@ -44,6 +44,17 @@ def run(commands, timeout=4):
     return [r["result"] for r in rows]
 
 
+def state():
+    """Состояние счётчика для служебной страницы, без цифр."""
+    if not database():
+        return "выключен, база не подключена"
+    try:
+        run([["PFCOUNT", "sw:people"]])
+    except Exception:
+        return "база не отвечает"
+    return "работает" if owner() else "работает, владелец не указан"
+
+
 def day(shift=0):
     return time.strftime("%Y-%m-%d", time.gmtime(time.time() + OFFSET - shift * DAY))
 
