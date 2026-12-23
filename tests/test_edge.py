@@ -101,6 +101,34 @@ def photos():
     check("лимит кончился: спрашиваем следующую", (ASK("x"), asked),
           ("готово", ["gemini-3.5-flash-lite", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]))
     bot.post_json = real_post
+    os.environ.update(CLOUDFLARE_API_TOKEN="C", CLOUDFLARE_ACCOUNT_ID="1")
+    check("Cloudflare второй", bot.models()[1][2], "@cf/google/gemma-4-26b-a4b-it")
+    base, asked, busy_gemini = {}, [], [True]
+
+    def answer(prompt, queue=None, **k):
+        asked.append(queue[0][2])
+        if busy_gemini[0] and "gemini" in queue[0][2]:
+            raise bot.BotError("ошибка 429")
+        return "1 | Склад | Нормально | понятно"
+    bot.ask_model = answer
+    bot.stats.recall, bot.stats.remember = base.get, lambda key, text, days: base.update({key: text, "дней": days})
+    bot.judge("Склад, 100 руб")
+    check("Gemini занят: «Нормально» проверяет вторая, помним день", (asked, base["дней"]),
+          (["gemini-3.5-flash-lite", "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b"], 1))
+    bot._checked.clear()
+    bot.judge("Склад,  100 руб")
+    check("то же объявление: модель не спрашиваем", len(asked), 3)
+    busy_gemini[0] = False
+    bot.judge("Склад, 200 руб")
+    check("другая сумма: новая проверка, помним 10 дней", (len(asked), base["дней"]), (4, 10))
+
+    def differ(prompt, queue=None, **k):
+        verdict = {"gemma": "Нормально", "qwen": "Подозрительно"}.get(next((n for n in ("gemma", "qwen") if n in queue[0][2]), ""))
+        if not verdict:
+            raise bot.BotError("ошибка 429")
+        return f"1 | Склад | {verdict} | причина"
+    bot.ask_model = differ
+    check("запасные разошлись: берём строгую", bot.parse_answer(bot.ask_judges("x")[0])[0], "Подозрительно")
     calls = []
 
     def down(name):

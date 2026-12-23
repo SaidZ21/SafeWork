@@ -1,4 +1,4 @@
-"""Анонимный счётчик: сколько людей пользуется ботом и какие ответы они получают.
+"""Анонимный счётчик: сколько людей пользуется ботом и какие ответы они получают. Здесь же память готовых оценок.
 
 Не сохраняются тексты, имена и номера чатов. Люди считаются через HyperLogLog в Redis: база хранит
 только отпечаток для подсчёта уникальных посетителей, восстановить из него людей нельзя. Поэтому число
@@ -79,6 +79,25 @@ def count(chat_id, answer, linked=False):
         run(commands)
     except Exception as e:
         print(f"счётчик: {e.__class__.__name__}", file=sys.stderr)
+
+
+def recall(key):
+    """Готовая оценка объявления по отпечатку или None."""
+    if not database():
+        return None
+    try:
+        return run([["GET", "sw:ad:" + key]], timeout=3)[0]
+    except Exception as e:
+        print(f"память ответов: {e.__class__.__name__}", file=sys.stderr)
+
+
+def remember(key, answer, days):
+    if not database():
+        return
+    try:
+        run([["SET", "sw:ad:" + key, answer, "EX", days * DAY]], timeout=3)
+    except Exception as e:
+        print(f"память ответов: {e.__class__.__name__}", file=sys.stderr)
 
 
 def report(chat_id):

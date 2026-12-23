@@ -226,7 +226,7 @@ class LimitError(BotError):
 
 
 def models():
-    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, если задан его ключ, потом остальные.
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, вторым Cloudflare, если заданы их ключи, потом остальные.
 
     Выбрана лёгкая модель: 22.12.2026 она отвечала за секунду, а gemini-3.8-flash был перегружен.
     """
@@ -234,6 +234,10 @@ def models():
     if os.environ.get("GEMINI_API_KEY"):
         out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
                     os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"))
+    if os.environ.get("CLOUDFLARE_API_TOKEN") and os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
+        account = os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+        out += [(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", os.environ["CLOUDFLARE_API_TOKEN"].strip(), m)
+                for m in ("@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b")]
     if os.environ.get("LLM_API_KEY"):
         base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         out += [(base, os.environ["LLM_API_KEY"].strip(), m.strip())
@@ -241,7 +245,7 @@ def models():
     return out
 
 
-VISION = ("gemini", "qwen")  # эти модели видят картинки, а gpt-oss - нет
+VISION = ("gemini", "gemma", "qwen")  # эти модели видят картинки, а gpt-oss - нет
 
 
 def vision_models():
@@ -261,8 +265,11 @@ def ask_model(prompt, queue=None, wait=90, **params):
         raise BotError("Не задан ключ языковой модели")
     for i, (base, key, model) in enumerate(queue):
         last = i == len(queue) - 1
+        extra = dict(params)
+        if "cloudflare" in base:  # без размышлений ответ за 1-2 секунды вместо минуты; по умолчанию там всего 256 токенов на ответ
+            extra.update(chat_template_kwargs={"enable_thinking": False}, max_tokens=2000)
         try:
-            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **params},
+            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **extra},
                                {"Authorization": f"Bearer {key}"}, what="Языковая модель",
                                timeout=wait if last else 15, retry=last and wait > 15)  # ждать есть смысл только у последней
         except BotError as e:
@@ -378,15 +385,45 @@ _checked = {}
 _checked_lock = threading.Lock()
 
 
+def ask_judges(prompt):
+    """(ответ, сколько дней помнить). Сначала обе модели Gemini, запасные только если они не ответили.
+    Запасные чаще пропускают обман, поэтому «Нормально» от одной проверяет вторая и берётся более строгая оценка.
+    Оценка запасной модели помнится один день: потом объявление снова сможет проверить Gemini."""
+    gemini = with_spare([m for m in models() if "googleapis" in m[0]])
+    spare = [m for m in models() if "googleapis" not in m[0]]
+    if gemini:
+        try:
+            return ask_model(prompt, gemini, wait=15 if spare else 90, temperature=0), 10
+        except BotError:
+            if not spare:
+                raise
+    found = []
+    for m in spare:
+        try:
+            answer = ask_model(prompt, [m], wait=15, temperature=0)
+            found.append((list(TITLES).index(parse_answer(answer)[0]), answer))
+        except BotError:
+            continue
+        if len(found) == 2 or found[0][0] != list(TITLES).index("Нормально"):
+            break
+    return (min(found)[1] if found else ask_model(prompt, spare, wait=40, temperature=0)), 1
+
+
 def judge(ad):
     """Ответ модели на объявление. Запрос один и тот же на обоих языках, случайность выключена,
-    а повторно присланное объявление получает прежний ответ: иначе вердикт мог меняться от раза к разу."""
-    key = hashlib.sha256(" ".join(ad.split()).encode()).digest()
+    а повторно присланное объявление получает прежний ответ: иначе вердикт мог меняться от раза к разу.
+    Ответ помнится в процессе и, если есть база, в ней: там отпечаток запроса и оценка, самого объявления нет.
+    В отпечаток входят и правила проверки, поэтому после их изменения старые ответы не используются."""
+    prompt = build_prompt(ad, codes=True)
+    key = hashlib.sha256(" ".join(prompt.split()).encode()).hexdigest()
     with _checked_lock:
         if key in _checked:
             return _checked[key]
-    answer = ask_model(build_prompt(ad, codes=True), temperature=0)
-    parse_answer(answer)  # ответ не по формату не запоминаем
+    answer = stats.recall(key)
+    if not answer:
+        answer, days = ask_judges(prompt)
+        parse_answer(answer)  # ответ не по формату не запоминаем
+        stats.remember(key, answer, days)
     with _checked_lock:
         if len(_checked) >= 500:
             _checked.clear()
@@ -663,9 +700,9 @@ def find_agency_tj(name):
 
 
 def free_tj(text, chat_id, spare):
-    """Свободный ответ на таджикском. Пишет только Gemini: модели Groq делают в таджикском грубые ошибки,
-    поэтому без Gemini человек получает готовый ответ spare."""
-    queue = with_spare([m for m in models() if "googleapis" in m[0]])
+    """Свободный ответ на таджикском. Пишут только Gemini и Gemma: модели Groq делают в таджикском грубые ошибки,
+    поэтому без них человек получает готовый ответ spare."""
+    queue = with_spare([m for m in models() if "googleapis" in m[0] or "gemma" in m[2]])
     if not queue:
         return spare
     try:
