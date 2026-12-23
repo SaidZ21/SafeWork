@@ -614,7 +614,9 @@ def reply_to(text, chat_id, question=""):
     command, _, rest = text.partition(" ")
     command, rest = command.split("@")[0].lower(), rest.strip()
     if command == "/stats":
-        return stats.report(chat_id), MAIN
+        if not stats.owner() or str(chat_id) == stats.owner():
+            return stats.report(chat_id), MAIN
+        text = command = "/start"  # для остальных такой команды нет: показываем обычное приветствие
     if text in (BTN_TJ, BTN_RU):
         set_lang(chat_id, "tj" if text == BTN_TJ else "ru")
         return (tj.START, MAIN_TJ) if text == BTN_TJ else (START, MAIN)
