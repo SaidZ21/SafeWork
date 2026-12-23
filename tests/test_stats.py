@@ -39,7 +39,7 @@ def main():
         bad.extend([] if ok else [name])
 
     bot.post_json = fake_base
-    stats.count(777001, "🔴 ПОДОЗРИТЕЛЬНО")
+    stats.count(777001, "🔴 Есть признаки обмана")
     check("без базы ничего не отправляется", not sent)
     os.environ.update(MY_KV_REST_API_URL="https://db.test", MY_KV_REST_API_TOKEN="x")
     bot.telegram = lambda *a, **k: {}
@@ -48,7 +48,7 @@ def main():
     check("владелец на /stats видит отчёт", "Людей: 0" in bot.reply_to("/stats", 1)[0])
     sent.clear()
     bot.reply_to = lambda text, chat_id, question="": (
-        {"а": "🔴 ПОДОЗРИТЕЛЬНО\nСекретный текст", "б": "🟢 Явных тревожных признаков нет"}.get(text, "Прочитал страницу\n\n🟡 ПРОВЕРИТЬ"
+        {"а": "🔴 Есть признаки обмана\nСекретный текст", "б": "🟢 Признаков обмана НЕ обнаружено"}.get(text, "Прочитал страницу\n\n🟡 Не всё понятно, сначала уточните"
          if "http" in text else "Привет, Алишер"), None)
     for person, text in [(777001, "а"), (777001, "б"), (777002, "https://t.me/job/15"), (777002, "салом"), (1, "а"), (777003, "/stats")]:
         bot.handle({"chat": {"id": person}, "text": text})

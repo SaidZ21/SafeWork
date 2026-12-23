@@ -47,7 +47,7 @@ class handler(BaseHTTPRequestHandler):
         try:
             name = bot.telegram("getMe")["username"]
             bot.telegram("setWebhook", url=f"https://{host}/api", secret_token=secret(),
-                         allowed_updates=["message"], max_connections=4)
+                         allowed_updates=["message", "callback_query"], max_connections=4)
         except bot.BotError as e:
             return self.answer(502, f"Не получилось подключить бота. {e}")
         names = ", ".join(m for _, _, m in bot.models())
@@ -64,6 +64,8 @@ class handler(BaseHTTPRequestHandler):
                 _seen.append(update["update_id"])
                 if message.get("chat", {}).get("type") == "private":
                     bot.handle(message)
+                elif update.get("callback_query"):
+                    bot.press(update["callback_query"])
         except (ValueError, KeyError, AttributeError) as e:
             print(f"непонятный запрос: {e.__class__.__name__}", file=sys.stderr)
         self.answer(200, "ok")

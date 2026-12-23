@@ -63,8 +63,8 @@ def photos():
     jpg = {"photo": [{"file_id": "small"}, {"file_id": "big", "file_size": 1000}]}
     text = "Склад в Польше, 2500 евро, виза 400 евро предоплата, тел +48 600 700 800"
     a = go(10, text, **jpg)
-    check("фото: вердикт", "🔴 ПОДОЗРИТЕЛЬНО" in a, True)
-    check("фото: показан прочитанный текст без телефона", "Прочитал на фото: «Склад" in a and "600 700" not in a, True)
+    check("фото: вердикт", bot.TITLES["Подозрительно"] in a, True)
+    check("фото: показан прочитанный текст без телефона", "Прочитал на фото\n«Склад" in a and "600 700" not in a, True)
     check("фото: картинка ушла модели", seen[-1].startswith("data:image/jpeg;base64,/9h4"), True)
     check("фото: скриншот файлом", "🔴" in go(11, text, document={"file_id": "d", "mime_type": "image/png", "file_size": 9}), True)
     check("фото: pdf", "Я читаю текст, ссылки и фото" in go(12, text, document={"file_id": "d", "mime_type": "application/pdf"}), True)
@@ -72,7 +72,7 @@ def photos():
     check("фото: без текста", go(14, "ПУСТО", **jpg), bot.PHOTO_ERRORS["empty"])
     check("фото: модель недоступна", go(15, None, **jpg), bot.PHOTO_ERRORS["bad"])
     check("фото: не прочиталось, но есть подпись", "🔴" in go(16, "ПУСТО", caption="Склад в Польше, 2000 евро, предоплата за визу 300 евро", **jpg), True)
-    check("фото: таджикский текст", "🔴 ШУБҲАНОК" in go(17, "Дар Полша анбор, моҳе 5000 злотий, барои ҳуҷҷатҳо 200 евро", **jpg), True)
+    check("фото: таджикский текст", bot.tj.TITLES["Подозрительно"] in go(17, "Дар Полша анбор, моҳе 5000 злотий, барои ҳуҷҷатҳо 200 евро", **jpg), True)
     size[0] = bot.MAX_PHOTO + 5
     check("фото: слишком большое", go(18, text, **jpg), bot.PHOTO_ERRORS["big"])
 
@@ -185,6 +185,29 @@ def photos():
               "у работодателя забрали паспорт, долг 500 евро, не выпускают", "ман 500 доллар барои виза фиристодам, ҷавоб нест, кор ҳам нест",
               "сколько выйдет в месяц при 30 злотых в час, график 5/2"):
         check(f"это не объявление: {t[:30]}", bot.looks_like_ad(t), False)
+    # кнопка с правилами и жирные заголовки
+    said = []
+    bot.telegram = lambda method, **p: said.append((method, p)) or []
+    bot.judge = lambda ad: "1 | Склад | Подозрительно | просят деньги\nАГЕНТСТВО | нет | PL"
+    ad = "Склад в Польше, 2500 евро, виза 400 евро предоплата"
+    bot.handle({"chat": {"id": 50, "type": "private"}, "text": ad})
+    p = said[-1][1]
+    check("кнопка с правилами страны", p["reply_markup"]["inline_keyboard"][0][0], {"text": "🇵🇱 Правила для Польши", "callback_data": "rules:PL:ru"})
+    head = p["entities"][0]
+    check("заголовок жирный", p["text"].encode("utf-16-le")[head["offset"] * 2:(head["offset"] + head["length"]) * 2].decode("utf-16-le"), bot.TITLES["Подозрительно"])
+    check("все заголовки выделены", len(p["entities"]), 3)
+    bot.judge = lambda ad: "1 | С | Подозрительно | просят деньги; вакансия «Повар» — ПУЛ"
+    check("служебные метки не видны", "ПУЛ" in bot.check_ad(ad), False)
+    check("в ответе нет двоеточий", ":" in p["text"], False)
+    said.clear()
+    bot.press({"id": "1", "data": "rules:PL:ru", "message": {"chat": {"id": 50, "type": "private"}}})
+    check("кнопка присылает правила", (said[0][0], said[-1][1]["text"]), ("answerCallbackQuery", bot.COUNTRY_INFO["PL"]))
+    said.clear()
+    for data in ("rules:XX:ru", "", "что-то", "rules:PL"):
+        bot.press({"id": "1", "data": data, "message": {"chat": {"id": 50, "type": "group"}}})
+    check("чужие кнопки ничего не присылают", [m for m, _ in said if m == "sendMessage"], [])
+    bot.handle({"chat": {"id": 50, "type": "private"}, "text": "/start"})
+    check("после меню кнопки нет", said[-1][1]["reply_markup"], bot.MAIN)
     calls = []
 
     def down(name):
