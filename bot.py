@@ -226,7 +226,7 @@ class LimitError(BotError):
 
 
 def models():
-    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, вторым OpenAI, если заданы их ключи, потом остальные.
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, если задан его ключ, потом остальные.
 
     Выбрана лёгкая модель: 22.12.2026 она отвечала за секунду, а gemini-3.8-flash был перегружен.
     """
@@ -234,9 +234,6 @@ def models():
     if os.environ.get("GEMINI_API_KEY"):
         out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
                     os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"))
-    if os.environ.get("OPENAI_API_KEY"):
-        out.append(("https://api.openai.com/v1", os.environ["OPENAI_API_KEY"].strip(),
-                    os.environ.get("OPENAI_MODEL") or "gpt-6-luna"))
     if os.environ.get("LLM_API_KEY"):
         base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         out += [(base, os.environ["LLM_API_KEY"].strip(), m.strip())
@@ -244,11 +241,11 @@ def models():
     return out
 
 
-VISION = ("gemini", "gpt-", "qwen")  # эти модели видят картинки, а gpt-oss - нет
+VISION = ("gemini", "qwen")  # эти модели видят картинки, а gpt-oss - нет
 
 
 def vision_models():
-    return with_spare([m for m in models() if any(v in m[2] for v in VISION) and "oss" not in m[2]])
+    return with_spare([m for m in models() if any(v in m[2] for v in VISION)])
 
 
 def with_spare(queue):
@@ -264,11 +261,8 @@ def ask_model(prompt, queue=None, wait=90, **params):
         raise BotError("Не задан ключ языковой модели")
     for i, (base, key, model) in enumerate(queue):
         last = i == len(queue) - 1
-        extra = dict(params)
-        if model.startswith("gpt-6"):  # без рассуждений: быстрее, дешевле и только так принимает temperature=0
-            extra["reasoning_effort"] = "none"
         try:
-            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **extra},
+            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **params},
                                {"Authorization": f"Bearer {key}"}, what="Языковая модель",
                                timeout=wait if last else 15, retry=last and wait > 15)  # ждать есть смысл только у последней
         except BotError as e:
@@ -669,9 +663,9 @@ def find_agency_tj(name):
 
 
 def free_tj(text, chat_id, spare):
-    """Свободный ответ на таджикском. Пишут только Gemini и OpenAI: модели Groq делают в таджикском грубые ошибки,
-    поэтому без первых двух человек получает готовый ответ spare."""
-    queue = with_spare([m for m in models() if "googleapis" in m[0] or "openai.com" in m[0]])
+    """Свободный ответ на таджикском. Пишет только Gemini: модели Groq делают в таджикском грубые ошибки,
+    поэтому без Gemini человек получает готовый ответ spare."""
+    queue = with_spare([m for m in models() if "googleapis" in m[0]])
     if not queue:
         return spare
     try:
