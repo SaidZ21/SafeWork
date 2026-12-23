@@ -18,7 +18,7 @@ import zlib
 from urllib.parse import quote, urljoin, urlsplit
 
 LINK = re.compile(r"(?:https?://|www\.|(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,6}/)[^\s<>«»\"]+", re.I)
-PROMO = re.compile(r"hh\.\w+/mobile|apps\.apple\.com|play\.google\.com", re.I)  # реклама приложения рядом со ссылкой
+PROMO = re.compile(r"hh\.\w+/mobile|apps\.apple\.com|play\.google\.com|^asp\.net/|^\w+\.js/", re.I)  # реклама приложения и названия программ
 LONG_NOTE = 350  # столько текста рядом со ссылкой - это уже само объявление
 MAX_BYTES, MAX_TEXT, MAX_HOPS, TIMEOUT = 2_000_000, 7000, 5, 12
 HEADERS = {"User-Agent": "SafeWork/1.0 (https://github.com/SaidZ21/SafeWork)", "Accept": "text/html,text/plain;q=0.9",

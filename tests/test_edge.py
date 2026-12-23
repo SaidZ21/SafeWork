@@ -1,0 +1,130 @@
+"""Крайние случаи: странные сообщения, телефоны, ссылки, язык. Без интернета и ключей.
+
+Запуск: python tests/test_edge.py
+"""
+import io
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="m")
+import bot  # noqa: E402
+import links  # noqa: E402
+
+bad = []
+
+
+def check(name, got, want):
+    if got != want:
+        bad.append(name)
+    print(f"{'ОК  ' if got == want else 'СБОЙ'} {name}" + ("" if got == want else f": {got!r}, ожидали {want!r}"))
+
+
+def verdict(answer):
+    try:
+        return bot.parse_answer(answer)[0]
+    except bot.BotError:
+        return None
+
+
+def photos():
+    """Весь путь фото: скачать из Telegram, прочитать, оценить. Telegram и модель подставные."""
+    os.environ["GEMINI_API_KEY"] = "G"
+    size, seen, sent, reply = [1000], [], [], {}
+    ad = "1 | Склад в Польше | Подозрительно | предоплата за визу\nАГЕНТСТВО | нет | нет\nКОДЫ | ПУЛ"
+
+    def api(method, **p):
+        sent.extend([p["text"]] if method == "sendMessage" else [])
+        return {"file_path": "photos/1.jpg"} if method == "getFile" else []
+
+    def model(prompt, queue=None, **k):
+        if isinstance(prompt, list) and isinstance(prompt[-1]["content"], list):
+            seen.append(prompt[-1]["content"][1]["image_url"]["url"])
+            if reply["photo"] is None:
+                raise bot.BotError("Языковая модель: ошибка 503")
+            return reply["photo"]
+        return ad if isinstance(prompt, str) else "ОБЪЯВЛЕНИЕ"
+
+    class Answer(io.BytesIO):
+        pass
+
+    bot.telegram, bot.ask_model = api, model
+    bot.urllib.request.urlopen = lambda url, timeout=0: Answer(b"\xff\xd8" + b"x" * size[0])
+
+    def go(chat, photo_text, **m):
+        sent.clear()
+        reply["photo"] = photo_text
+        bot.handle({"chat": {"id": chat, "type": "private"}, **m})
+        return sent[0] if sent else ""
+
+    jpg = {"photo": [{"file_id": "small"}, {"file_id": "big", "file_size": 1000}]}
+    text = "Склад в Польше, 2500 евро, виза 400 евро предоплата, тел +48 600 700 800"
+    a = go(10, text, **jpg)
+    check("фото: вердикт", "🔴 ПОДОЗРИТЕЛЬНО" in a, True)
+    check("фото: показан прочитанный текст без телефона", "Прочитал на фото: «Склад" in a and "600 700" not in a, True)
+    check("фото: картинка ушла модели", seen[-1].startswith("data:image/jpeg;base64,/9h4"), True)
+    check("фото: скриншот файлом", "🔴" in go(11, text, document={"file_id": "d", "mime_type": "image/png", "file_size": 9}), True)
+    check("фото: pdf", "Я читаю текст, ссылки и фото" in go(12, text, document={"file_id": "d", "mime_type": "application/pdf"}), True)
+    check("фото: паспорт", go(13, "ДОКУМЕНТ", **jpg), bot.PHOTO_ERRORS["document"])
+    check("фото: без текста", go(14, "ПУСТО", **jpg), bot.PHOTO_ERRORS["empty"])
+    check("фото: модель недоступна", go(15, None, **jpg), bot.PHOTO_ERRORS["bad"])
+    check("фото: не прочиталось, но есть подпись", "🔴" in go(16, "ПУСТО", caption="Склад в Польше, 2000 евро, предоплата за визу 300 евро", **jpg), True)
+    check("фото: таджикский текст", "🔴 ШУБҲАНОК" in go(17, "Дар Полша анбор, моҳе 5000 злотий, барои ҳуҷҷатҳо 200 евро", **jpg), True)
+    size[0] = bot.MAX_PHOTO + 5
+    check("фото: слишком большое", go(18, text, **jpg), bot.PHOTO_ERRORS["big"])
+
+    def broken(url, timeout=0):
+        raise OSError(url)
+    bot.urllib.request.urlopen = broken
+    log, old = io.StringIO(), sys.stderr
+    sys.stderr = log
+    answer = go(19, text, **jpg)
+    sys.stderr = old
+    check("фото: Telegram не отдал файл", answer, bot.PHOTO_ERRORS["bad"])
+    check("фото: токен не попал в журнал", "botT/" in log.getvalue(), False)
+    for name, first, want in (("беда", "БЕДА", "900 800 800"), ("обманули", "ОБМАНУЛИ", "банк")):
+        bot.ask_model = lambda *a, first=first, **k: first
+        check(f"готовый ответ: {name}", want in go(20, "", text="помогите"), True)
+    calls = []
+
+    def down(name):
+        calls.append(name)
+        raise OSError
+    bot.registry.AUTO = {"PL": down}
+    check("реестр недоступен: так и написано", "недоступен" in bot.look_up("x", ["PL"]) and "недоступен" in bot.look_up("x", ["PL"]), True)
+    check("реестр недоступен: второй раз не ждём", len(calls), 1)
+    check("латиница", bot.latin("олден джоб"), "olden job")
+
+
+def main():
+    for s in ("30 000 - 50 000 руб", "3 000 000 вон", "2 500 000 - 3 000 000 вон", "150000000 сум", "с 08-00 до 17-30", "график 7-00 20-00"):
+        check(f"не телефон: {s}", bot.hide_personal(s), s)
+    for s in ("+992 90 123 45 67", "992901234567", "90 123 45 67", "8 (495) 123-45-67", "89031234567", "010-1234-5678", "+48 600 700 800"):
+        check(f"телефон скрыт: {s}", bot.hide_personal(s), "[телефон]")
+    for s in ("Ищу работу ASP.NET/C#", "знаю node.js/react", "ставка 5.5/час", "почта a@site.ru/hr"):
+        check(f"не ссылка: {s}", links.find_link(s), None)
+    check("ссылка в скобках", links.find_link("(https://hh.ru/vacancy/1)"), "https://hh.ru/vacancy/1")
+    for s, want in (("Ман дар Москва кор мекунам", True), ("кор хаст", True), ("Оператор ба Мянма лозим, хона ройгон", True), ("Нужен дар речи и опыт", False), ("Работа в городе Хуҷанд, ищем повара", False),
+                    ("Жұмыс керек, қанша төлейді", False), ("Нужен повар в Москву", False)):
+        check(f"таджикский: {s}", bot.is_tajik(s), want)
+    for s, want in (("1 | a | **Подозрительно** | x", "Подозрительно"), ("| 1 | a | Проверить | x |", "Проверить"),
+                    ("1 | a | Нормально. | x", "Нормально"), ("что-то другое", None),
+                    ("1 | a | Нормально | x\n2 | b | Подозрительно | y", "Подозрительно")):
+        check(f"ответ модели: {s!r}", verdict(s), want)
+    sent = []
+    bot.telegram = lambda method, **p: sent.append(p["text"]) if method == "sendMessage" else []
+    bot.stats.count = lambda *a, **k: None
+    bot.ask_model = lambda *a, **k: "Салом"
+    for name, m in {"фото": {"photo": [{}]}, "голосовое": {"voice": {}}, "пустой текст": {"text": "  "}, "смайлик": {"text": "👍"},
+                    "неизвестная команда": {"text": "/abc"}, "ответ на фото": {"text": "Привет", "reply_to_message": {"photo": [{}]}}}.items():
+        sent.clear()
+        bot.handle({"chat": {"id": 1, "type": "private"}, **m})
+        check(f"бот отвечает: {name}", len(sent), 1)
+    photos()
+    print(f"\nСбоев: {len(bad)}")
+    return not bad
+
+
+if __name__ == "__main__":
+    sys.exit(0 if main() else 1)

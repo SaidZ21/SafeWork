@@ -21,7 +21,9 @@ import functools
 import io
 import json
 import re
+import socket
 import sys
+import urllib.parse
 import urllib.request
 
 UA = {"User-Agent": "SafeWork/1.0 (https://github.com/SaidZ21/SafeWork)"}
@@ -52,7 +54,9 @@ def match(name, candidate):
 def get(url, data=None, headers=None):
     h = dict(UA, **(headers or {}))
     req = urllib.request.Request(url, data=data, headers=h)
-    with urllib.request.urlopen(req, timeout=120) as r:
+    if not urllib.request.getproxies():  # сайт лежит: узнаём об этом за секунды, а не за две минуты
+        socket.create_connection((urllib.parse.urlsplit(url).hostname, 443), timeout=5).close()
+    with urllib.request.urlopen(req, timeout=40) as r:
         return r.read()
 
 
