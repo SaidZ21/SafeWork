@@ -81,6 +81,16 @@ def count(chat_id, answer, linked=False):
         print(f"счётчик: {e.__class__.__name__}", file=sys.stderr)
 
 
+def vote(chat_id, value):
+    """Нажатие «Помогло» (up) или «Не помогло» (down). Хранится только число нажатий."""
+    if not database() or str(chat_id) == owner():
+        return
+    try:
+        run([["HINCRBY", "sw:total", value, 1], ["HINCRBY", "sw:day:" + day(), value, 1]])
+    except Exception as e:
+        print(f"счётчик: {e.__class__.__name__}", file=sys.stderr)
+
+
 def recall(key):
     """Готовая оценка объявления по отпечатку или None."""
     if not database():
@@ -115,6 +125,7 @@ def report(chat_id):
         n = {k: int(v) for k, v in zip(rows[::2], rows[1::2])}
         checks = sum(n.get(v, 0) for v in VERDICTS.values())
         return (f"{title}\nЛюдей: {count}\nСообщений: {n.get('all', 0)}\nПроверок объявлений: {checks}\n"
-                f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}")
+                f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}\n"
+                f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}")
     return "\n\n".join([block("ВСЕГО", total or [], people), block("СЕГОДНЯ", today or [], people_today),
                         f"Людей за 7 дней: {people_week}", "Ваши собственные сообщения не считаются."])

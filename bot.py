@@ -78,6 +78,16 @@ ADVICE = {
     "Проверить": "Пока не получите ответы, не отправляйте деньги и документы.",
     "Нормально": "Перед откликом позвоните в компанию по номеру с её официального сайта. Я вижу только объявление, а не саму компанию.",
 }
+ADVICE_STOP = "Лучше не откликайтесь на это предложение. Не отправляйте паспорт, карту и деньги."
+STOP = {"КУРЕР", "АРТИШ", "МАРКАЗ", "СУПОРИШ", "АНКЕТА", "МАБЛАҒ", "САРҲАД"}  # с такими не переписываются
+COPY, UP, DOWN, THANKS = "📋 Скопировать сообщение работодателю", "👍 Помогло", "👎 Не помогло", "Спасибо! Это поможет сделать бота лучше."
+# готовое сообщение работодателю, Telegram копирует не больше 256 знаков
+LETTER = {
+    "деньги": "Здравствуйте! Пришлите, пожалуйста, название и регистрационный номер компании и проект трудового договора. Напишите, за что и кому нужно платить. До подписания договора я ничего не плачу.",
+    "Подозрительно": "Здравствуйте! Пришлите, пожалуйста, название и регистрационный номер компании и проект трудового договора. Напишите, за какую работу и сколько вы платите.",
+    "Проверить": "Здравствуйте! Меня заинтересовала вакансия. Ответьте, пожалуйста, письменно.",
+    "Нормально": "Здравствуйте! Меня заинтересовала вакансия. Пришлите, пожалуйста, название работодателя и проект трудового договора. Нужно ли что-то платить до начала работы?",
+}
 # заголовки, которые в сообщении выделяются жирным
 BOLD = {*TITLES.values(), *SUBTITLES.values(), TO_DO, BEFORE, *tj.TITLES.values(), *tj.SUBTITLES.values(), tj.TO_DO, tj.IN_RUSSIAN}
 
@@ -472,7 +482,33 @@ def judge(ad):
     return answer
 
 
-_found = threading.local()  # страна из последней проверки в этом потоке: по ней под ответом появляется кнопка с правилами
+_found = threading.local()  # что нашла последняя проверка в этом потоке: по этому под ответом появляются кнопки
+
+
+def letter(ad, verdict, codes, questions):
+    """Готовое сообщение работодателю на языке объявления или None, если писать ему не стоит."""
+    if verdict == "Подозрительно" and STOP & set(codes):
+        return None
+    tajik = is_tajik(ad)
+    text = (tj.LETTER if tajik else LETTER)["деньги" if verdict == "Подозрительно" and "ПУЛ" in codes else verdict]
+    if verdict == "Проверить":
+        if tajik:
+            questions = [tj.SIGNS[c][1] for c in codes if c in tj.QUESTIONS - {"ДИГАР"}]
+        for q in [q for q in questions if q.endswith("?")] or [(tj.LETTER if tajik else LETTER)["Нормально"].split(". ")[-1]]:
+            if len(text) + len(q) + 1 <= 256:
+                text += "\n" + q[0].upper() + q[1:]
+    return text
+
+
+def answer_codes(answer, reasons):
+    """Метки причин из ответа модели, а если их нет, по словам объяснения."""
+    found = re.search(r"^\W*КОДЫ\W*\|(.*)$", answer, flags=re.M | re.I)
+    plain = str.maketrans("ҒӢҚӮҲҶ", "ГИКУХЧ")  # модель может написать код обычными буквами
+    by_plain = {c.translate(plain): c for c in tj.SIGNS}
+    words = re.findall(r"\w+", found.group(1).upper()) if found else []
+    codes = [by_plain[w.translate(plain)] for w in words if w.translate(plain) in by_plain]
+    codes = [c for c in codes if c != "ДИГАР"] or guess_codes(reasons)
+    return [c for c in guess_codes(reasons) if c in NEW_SIGNS and c not in codes] + codes
 
 
 def in_registry(agency, country):
@@ -494,6 +530,7 @@ CODE = re.compile(r"\b(" + "|".join(tj.SIGNS) + r")\b")  # служебные м
 def check_ad(ad):
     answer = judge(ad)
     verdict, reasons, agency, country = parse_answer(answer)
+    codes = answer_codes(answer, reasons)
     reasons = [r for r in reasons if not CODE.search(r)]
     one = verdict == "Нормально" and ONE in answer
     if verdict == "Нормально" and free_mail(ad):
@@ -501,7 +538,8 @@ def check_ad(ad):
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
     elif one:
         verdict, reasons = "Проверить", []
-    _found.country = country
+    _found.country, _found.letter, _found.verdict = country, letter(ad, verdict, codes, reasons), verdict
+    stop = verdict == "Подозрительно" and _found.letter is None
     blocks = [TITLES[verdict]] + ([ONE_NOTE] if one else [])
     ask = []
     if verdict == "Нормально":  # советы «уточните…» - отдельно от того, что в объявлении понятно
@@ -513,7 +551,7 @@ def check_ad(ad):
         blocks.append(BEFORE + "\n" + "\n".join("- " + re.sub(r"^уточн\w+,?\s*", "", r, flags=re.I) for r in ask))
     if agency and country in registry.AUTO:
         blocks.append(in_registry(agency, country))
-    blocks.append((TO_DO + "\n" if verdict == "Подозрительно" else "") + ADVICE[verdict])
+    blocks.append((TO_DO + "\n" if verdict == "Подозрительно" else "") + (ADVICE_STOP if stop else ADVICE[verdict]))
     return "\n\n".join(blocks)
 
 
@@ -719,8 +757,8 @@ def look_up_tj(name, countries):
 
 # если модель не назвала код причины, он определяется по словам из её русского объяснения
 NEW_SIGNS = {"КУРЕР", "АРТИШ", "МАРКАЗ", "СУПОРИШ"}
-SIGN_WORDS = [("КУРЕР", r"курьер|конверт|наличны|карт[уы] на себя|на себя карт|sim"), ("АРТИШ", r"военн|контракт с|минобор|новы\w+ территори|\bсво\b"),
-              ("МАРКАЗ", r"мьянм|камбодж|лаос|границ\w+ таиланд"), ("СУПОРИШ", r"задани|лайк|отзыв"), ("ПУЛ", r"оформлен|предоплат|деньги (за|вперёд|вперед)|оплат[аыу] (за )?(виз|услуг)"), ("САРҲАД", r"депорт|границ|запрет"),
+SIGN_WORDS = [("КУРЕР", r"курьер|конверт|чуж\w+ (деньг|наличн)|перевоз\w* наличн|карт[уы] на себя|на себя карт|sim"), ("АРТИШ", r"военн|контракт с|минобор|новы\w+ территори|\bсво\b"),
+              ("МАРКАЗ", r"мьянм|камбодж|лаос|границ\w+ таиланд"), ("СУПОРИШ", r"задани|лайк|отзыв"), ("ПУЛ", r"прос\w+ (деньги|заплатить|оплатить|перевести|\d)|оформлен|предоплат|деньги (за|вперёд|вперед)|оплат[аыу] (за )?(виз|услуг)"), ("САРҲАД", r"депорт|границ|запрет"),
               ("МАБЛАҒ", r"крипт|трейд|арбитраж|(личны|свои|собственны)\w* (средств|деньг)|вложит"),
               ("АНКЕТА", r"дейтинг|знакомств|adult|анкет|фарминг"), ("НОМ", r"gmail|hotmail|личн\w+ почт|почт\w* на"),
               ("ОДАМ", r"комисси|приведённ|приведенн"), ("МИЗОҶ", r"открыть счёт|открыть счет|купить курс"),
@@ -736,12 +774,7 @@ def guess_codes(reasons):
 def check_ad_tj(ad):
     answer = judge(ad)
     verdict, reasons, agency, country = parse_answer(answer)
-    found = re.search(r"^\W*КОДЫ\W*\|(.*)$", answer, flags=re.M | re.I)
-    plain = str.maketrans("ҒӢҚӮҲҶ", "ГИКУХЧ")  # модель может написать код обычными буквами
-    by_plain = {c.translate(plain): c for c in tj.SIGNS}
-    words = re.findall(r"\w+", found.group(1).upper()) if found else []
-    codes = [by_plain[w.translate(plain)] for w in words if w.translate(plain) in by_plain]
-    codes = [c for c in codes if c != "ДИГАР"] or guess_codes(reasons)
+    codes = answer_codes(answer, reasons)
     if verdict == "Проверить" and "МАОШ" not in codes and not PAY.search(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     if verdict == "Нормально" and free_mail(ad):
@@ -750,9 +783,9 @@ def check_ad_tj(ad):
         verdict = "Проверить"
         codes = None
     if verdict == "Подозрительно":  # вопросы работодателю - не причины, их показываем, только если больше нечего
-        codes = [c for c in guess_codes(reasons) if c in NEW_SIGNS] + codes  # новые схемы важнее общих слов
         codes = [c for c in codes if c not in tj.QUESTIONS] or codes
-    _found.country = country
+    _found.country, _found.letter, _found.verdict = country, letter(ad, verdict, codes or [], reasons), verdict
+    stop = verdict == "Подозрительно" and _found.letter is None
     blocks = [tj.TITLES[verdict]]
     if codes is None:
         blocks.append(tj.ONE_NOTE)
@@ -763,7 +796,7 @@ def check_ad_tj(ad):
             blocks.append(tj.IN_RUSSIAN + "\n" + "\n".join("- " + r for r in reasons[:3]))
     if agency and country in registry.AUTO:
         blocks.append(look_up_tj(latin(agency), [country]) + "\n" + tj.AGENCY_NOTE)
-    blocks.append((tj.TO_DO + "\n" if verdict == "Подозрительно" else "") + tj.ADVICE[verdict])
+    blocks.append((tj.TO_DO + "\n" if verdict == "Подозрительно" else "") + (tj.ADVICE_STOP if stop else tj.ADVICE[verdict]))
     return "\n\n".join(blocks)
 
 
@@ -992,27 +1025,43 @@ def bold(text):
     return out
 
 
-def rules_button(country, tajik):
-    text = tj.RULES.format(tj.COUNTRY_NAMES[country]) if tajik else f"Правила для {COUNTRY_OF[country]}"
-    return {"inline_keyboard": [[{"text": f"{FLAGS[country]} {text}", "callback_data": f"rules:{country}:{'tj' if tajik else 'ru'}"}]]}
+def buttons(tajik):
+    """Кнопки под результатом проверки: письмо работодателю, правила страны, оценка ответа."""
+    words, lang = (tj, "tj") if tajik else (sys.modules[__name__], "ru")
+    rows = []
+    if _found.letter:
+        rows.append([{"text": words.COPY, "copy_text": {"text": _found.letter}}])
+    if _found.country in COUNTRY_INFO:
+        text = tj.RULES.format(tj.COUNTRY_NAMES[_found.country]) if tajik else f"Правила для {COUNTRY_OF[_found.country]}"
+        rows.append([{"text": f"{FLAGS[_found.country]} {text}", "callback_data": f"rules:{_found.country}:{lang}"}])
+    rows.append([{"text": words.UP, "callback_data": f"vote:up:{lang}"}, {"text": words.DOWN, "callback_data": f"vote:down:{lang}"}])
+    return {"inline_keyboard": rows}
 
 
 def press(query):
     """Нажатие кнопки под ответом."""
-    try:
-        telegram("answerCallbackQuery", callback_query_id=query["id"])  # убирает часики на кнопке
+    kind, value, lang = ((query.get("data") or "").split(":") + ["", ""])[:3]
+    message = query.get("message") or {}
+    chat = message.get("chat") or {}
+    vote = kind == "vote" and value in ("up", "down")
+    try:  # без этого на кнопке остаются часики
+        telegram("answerCallbackQuery", callback_query_id=query["id"], **({"text": tj.THANKS if lang == "tj" else THANKS} if vote else {}))
     except BotError as e:
         print(f"кнопка: {e}", file=sys.stderr)
-    kind, _, rest = (query.get("data") or "").partition(":")
-    country, _, lang = rest.partition(":")
-    chat = (query.get("message") or {}).get("chat") or {}
-    if kind != "rules" or country not in COUNTRY_INFO or chat.get("type") != "private":
+    if chat.get("type") != "private":
         return
     try:
-        send(chat_id=chat["id"], text=(tj.INFO if lang == "tj" else COUNTRY_INFO)[country],
-             link_preview_options={"is_disabled": True})
+        if kind == "rules" and value in COUNTRY_INFO:
+            send(chat_id=chat["id"], text=(tj.INFO if lang == "tj" else COUNTRY_INFO)[value],
+                 link_preview_options={"is_disabled": True})
+        elif vote:
+            rows = (message.get("reply_markup") or {}).get("inline_keyboard") or []
+            left = [r for r in rows if not any(b.get("callback_data", "").startswith("vote:") for b in r)]
+            if len(left) < len(rows):  # оценить ответ можно один раз: после нажатия кнопки оценки исчезают
+                stats.vote(chat["id"], value)
+                telegram("editMessageReplyMarkup", chat_id=chat["id"], message_id=message["message_id"], reply_markup={"inline_keyboard": left})
     except BotError as e:
-        print(f"не отправлено: {e}", file=sys.stderr)
+        print(f"кнопка: {e}", file=sys.stderr)
 
 
 def handle(message):
@@ -1021,7 +1070,7 @@ def handle(message):
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
     if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
         text += "\n" + hidden[0]
-    _found.country = None
+    _found.country = _found.letter = _found.verdict = None
     try:
         question = (message.get("reply_to_message") or {}).get("text", "")
         photo = find_photo(message)
@@ -1029,6 +1078,7 @@ def handle(message):
             ("Я читаю текст, ссылки и фото. Пришлите объявление одним из этих способов.\n\n" + tj.ONLY_TEXT, MAIN)
     except Exception as e:
         # в журнал идёт только вид ошибки, без текста объявления
+        _found.verdict = None
         print(f"ошибка: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
         answer, markup = ("Не получилось ответить, попробуйте чуть позже. Если вы прислали объявление, "
                           "это не значит, что оно безопасно.\n\n" + REMINDER), MAIN
@@ -1037,8 +1087,8 @@ def handle(message):
                      "Поиск агентства по кнопке работает.\n\n" + REMINDER
         if speaks_tajik(text, chat_id):
             answer, markup = tj.FAILED + "\n\n" + tj.REMINDER, MAIN_TJ
-    if _found.country in COUNTRY_INFO:
-        markup = rules_button(_found.country, markup == MAIN_TJ)
+    if _found.verdict:
+        markup = buttons(markup == MAIN_TJ)
     try:
         for i in range(0, len(answer), 4000):
             part = answer[i:i + 4000]
