@@ -5,6 +5,7 @@
 import io
 import os
 import sys
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -129,6 +130,61 @@ def photos():
         return f"1 | Склад | {verdict} | причина"
     bot.ask_model = differ
     check("запасные разошлись: берём строгую", bot.parse_answer(bot.ask_judges("x")[0])[0], "Подозрительно")
+    # одна запасная сказала «Нормально», остальные недоступны
+    def alone(prompt, queue=None, **k):
+        if "gemma" in queue[0][2]:
+            return "1 | Склад | Нормально | понятно"
+        raise bot.BotError("ошибка 429")
+    bot.ask_model = alone
+    a = bot.check_ad("Склад, 300 руб")
+    check("одна запасная: не зелёный", ("🟢" in a, bot.ONE_NOTE in a), (False, True))
+    check("одна запасная: по-таджикски", bot.tj.ONE_NOTE in bot.check_ad_tj("Склад, 300 руб"), True)
+    check("одна запасная: ответ не запомнен", any(bot.ONE in v for v in list(base.values()) + list(bot._checked.values()) if isinstance(v, str)), False)
+    # исчерпанный лимит
+    bot.ask_model, tried = ASK, []
+
+    def limited(url, payload, *a, **k):
+        tried.append(payload["model"])
+        if "gemini" in payload["model"]:
+            e = bot.BotError("ошибка 429")
+            e.pause = 3600
+            raise e
+        return {"choices": [{"message": {"content": "1 | Склад | Подозрительно | деньги"}}]}
+    real_post, bot.post_json = bot.post_json, limited
+    bot.ask_judges("a")
+    bot.ask_judges("b")
+    check("лимит Gemini кончился: второй раз не спрашиваем", tried,
+          ["gemini-3.5-flash-lite", "gemini-3.5-flash", "@cf/google/gemma-4-26b-a4b-it", "@cf/google/gemma-4-26b-a4b-it"])
+    bot._paused = {k: 1 for k in bot._paused}
+    tried.clear()
+    bot.ask_judges("c")
+    check("пауза прошла: снова спрашиваем Gemini", tried[0], "gemini-3.5-flash-lite")
+    bot._paused.clear()
+    bot.post_json = real_post
+    for body, header, want in ((b"quota PerDay exceeded", "", 3600), (b"slow down", "7", 7), (b"", "", 60)):
+        e = urllib.error.HTTPError("u", 429, "x", {"Retry-After": header}, io.BytesIO(body))
+        check(f"пауза при 429: {want} с", bot.limit_pause(e), want)
+    # приписка рядом со ссылкой
+    checked = []
+    bot.open_link = lambda link: ("hh.ru", "Склад в Польше, договор")
+    bot.judge = lambda ad: checked.append(ad) or "1 | Склад | Подозрительно | деньги"
+    bot.answer_text("С меня просят 200 $ за визу. https://hh.ru/vacancy/1", 1)
+    check("приписка к ссылке попала в проверку", "200 $" in checked[-1], True)
+    for t in ("https://hh.ru/vacancy/1", "Вакансия: https://hh.ru/vacancy/1?from=share_ios\n\nОтправлено с помощью мобильного приложения hh https://hh.ru/mobile?from=share_ios"):
+        bot.answer_text(t, 1)
+        check("ссылка без приписки: проверяем только страницу", checked[-1], "Склад в Польше, договор")
+
+    def closed(link):
+        raise links.LinkError("empty")
+    bot.open_link, bot.ask_model = closed, lambda *a, **k: "ОБМАНУЛИ"
+    a = bot.answer_text("я отправил 500 долларов, https://site.ru/v/1", 1)[0]
+    check("ссылка не открылась: на приписку отвечаем", bot.LINK_ERRORS["empty"] in a and "банк" in a, True)
+    for t in ("Кассир в Алматы, 250 000 тенге, магазин Magnum", "Склад дар Полша, соате 30 злотий, агентии Olden Job"):
+        check(f"короткое объявление, один запрос: {t[:20]}", bot.looks_like_ad(t), True)
+    for t in ("я отправил 500 долларов за визу, теперь не отвечают, что делать", "с меня просят 200 долларов за визу, работа в Польше",
+              "у работодателя забрали паспорт, долг 500 евро, не выпускают", "ман 500 доллар барои виза фиристодам, ҷавоб нест, кор ҳам нест",
+              "сколько выйдет в месяц при 30 злотых в час, график 5/2"):
+        check(f"это не объявление: {t[:30]}", bot.looks_like_ad(t), False)
     calls = []
 
     def down(name):

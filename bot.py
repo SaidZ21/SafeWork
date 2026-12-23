@@ -174,7 +174,8 @@ EXTRA = """
 
 
 class BotError(Exception):
-    """Ошибка с текстом, который можно показать: без токенов и адресов."""
+    """Ошибка с текстом, который можно показать: без токенов и адресов. pause - сколько секунд не беспокоить этот сервис."""
+    pause = 0
 
 
 # ---------- Настройки ----------
@@ -210,9 +211,27 @@ def post_json(url, payload, headers=None, timeout=90, what="сервис", retry
             if wait <= 60:
                 time.sleep(wait + 1)
                 return post_json(url, payload, headers, timeout, what, retry=False)
-        raise BotError(f"{what}: ошибка {e.code}") from None
+        error = BotError(f"{what}: ошибка {e.code}")
+        if e.code == 429:
+            error.pause = limit_pause(e)
+        elif e.code >= 500:
+            error.pause = 30
+        raise error from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-        raise BotError(f"{what}: нет ответа ({e.__class__.__name__})") from None
+        error = BotError(f"{what}: нет ответа ({e.__class__.__name__})")
+        error.pause = 30
+        raise error from None
+
+
+def limit_pause(e):
+    """Кончился суточный лимит - проверяем раз в час, минутный - ждём, сколько просит сервис."""
+    try:
+        if re.search(r"per ?day|daily|tpd|rpd", e.read(5000).decode("utf-8", "replace"), re.I):
+            return 3600
+    except (OSError, ValueError):
+        pass
+    wait = e.headers.get("Retry-After", "") if e.headers else ""
+    return min(float(wait), 3600) if re.fullmatch(r"\d+(\.\d+)?", wait) else 60
 
 
 def telegram(method, timeout=30, **params):
@@ -257,12 +276,22 @@ def with_spare(queue):
     return [x for m in queue for x in ([m, (m[0], m[1], "gemini-3.5-flash")] if "googleapis" in m[0] else [m])]
 
 
+_paused = {}  # (адрес, модель) -> до какого времени не спрашивать
+
+
+def awake(queue):
+    """Модели, у которых не кончился лимит."""
+    now = time.time()
+    return [m for m in queue if _paused.get((m[0], m[2]), 0) <= now]
+
+
 def ask_model(prompt, queue=None, wait=90, **params):
     """prompt - строка или готовый список реплик. Если модель не отвечает, спрашивает следующую."""
     messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
     queue = queue or models()
     if not queue:
         raise BotError("Не задан ключ языковой модели")
+    queue = awake(queue) or queue[-1:]
     for i, (base, key, model) in enumerate(queue):
         last = i == len(queue) - 1
         extra = dict(params)
@@ -274,6 +303,8 @@ def ask_model(prompt, queue=None, wait=90, **params):
                                timeout=wait if last else 15, retry=last and wait > 15)  # ждать есть смысл только у последней
         except BotError as e:
             print(f"{model}: {e}", file=sys.stderr)
+            if e.pause:
+                _paused[(base, model)] = time.time() + e.pause
             if not last:
                 continue
             if "429" in str(e):
@@ -383,6 +414,8 @@ def tips(info, country, ad):
 
 _checked = {}
 _checked_lock = threading.Lock()
+ONE = "\nБЕЗ ВТОРОЙ ПРОВЕРКИ"  # пометка к ответу: «Нормально» сказала одна запасная модель, проверить её было некому
+ONE_NOTE = "Явных признаков обмана не видно, но вторая проверка сейчас недоступна, поэтому оценка неполная. Пришлите объявление ещё раз через час."
 
 
 def ask_judges(prompt):
@@ -391,6 +424,8 @@ def ask_judges(prompt):
     Оценка запасной модели помнится один день: потом объявление снова сможет проверить Gemini."""
     gemini = with_spare([m for m in models() if "googleapis" in m[0]])
     spare = [m for m in models() if "googleapis" not in m[0]]
+    if spare:
+        gemini, spare = awake(gemini), awake(spare) or spare
     if gemini:
         try:
             return ask_model(prompt, gemini, wait=15 if spare else 90, temperature=0), 10
@@ -406,7 +441,10 @@ def ask_judges(prompt):
             continue
         if len(found) == 2 or found[0][0] != list(TITLES).index("Нормально"):
             break
-    return (min(found)[1] if found else ask_model(prompt, spare, wait=40, temperature=0)), 1
+    answer = min(found)[1] if found else ask_model(prompt, spare, wait=40, temperature=0)
+    if len(found) < 2 and parse_answer(answer)[0] == "Нормально":
+        return answer + ONE, 0  # не запоминаем: в следующий раз объявление проверят заново
+    return answer, 1
 
 
 def judge(ad):
@@ -423,6 +461,8 @@ def judge(ad):
     if not answer:
         answer, days = ask_judges(prompt)
         parse_answer(answer)  # ответ не по формату не запоминаем
+        if not days:
+            return answer
         stats.remember(key, answer, days)
     with _checked_lock:
         if len(_checked) >= 500:
@@ -432,11 +472,15 @@ def judge(ad):
 
 
 def check_ad(ad):
-    verdict, reasons, agency, country = parse_answer(judge(ad))
+    answer = judge(ad)
+    verdict, reasons, agency, country = parse_answer(answer)
+    one = verdict == "Нормально" and ONE in answer
     if verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
         reasons = ["почему почта на бесплатном сервисе, а не на сайте компании: сверьте её с официальным сайтом"]
-    blocks = [TITLES[verdict]]
+    elif one:
+        verdict, reasons = "Проверить", []
+    blocks = [TITLES[verdict]] + ([ONE_NOTE] if one else [])
     ask = []
     if verdict == "Нормально":  # советы «уточните…» - отдельно от того, что в объявлении понятно
         ask = [r for r in reasons if r.lower().startswith("уточн") and not ("зарплат" in r.lower() and PAY.search(ad))]
@@ -476,6 +520,12 @@ def open_link(link):
     return links.urlsplit(link).hostname.removeprefix("www."), text
 
 
+def own_words(text):
+    """Что человек сам написал рядом со ссылкой, без подписей приложения hh. Пусто, если ничего важного."""
+    words = re.sub(r"Отправлено с помощью мобильного приложения hh|^\W*Вакансия\W*$", "", links.note(text), flags=re.I | re.M).strip()
+    return words if len(re.findall(r"\w", words)) >= 10 else ""
+
+
 def answer_text(text, chat_id, tajik=False):
     """Ответ на сообщение и текст, который нужно запомнить для разговора."""
     link = links.find_link(text)
@@ -484,13 +534,16 @@ def answer_text(text, chat_id, tajik=False):
     try:
         host, page = open_link(link)
     except links.LinkError as e:
+        failed = (tj.LINK_ERRORS if tajik else LINK_ERRORS)[e.code]
         if e.code == "bad" and not re.search(r"https?://|www\.", text, re.I):  # «Dr.Web/касса» - это не ссылка
             return (talk_tj if tajik else talk)(text, chat_id), text
         if looks_like_ad(links.note(text)):  # страница закрыта, но условия есть в самом сообщении
             return (check_ad_tj if tajik else check_ad)(text), text
-        return (tj.LINK_ERRORS if tajik else LINK_ERRORS)[e.code], text
-    if len(links.note(text)) > 120:  # рядом со ссылкой могли написать важное, например про оплату
-        page += "\n\nТекст сообщения, в котором прислали ссылку:\n" + links.note(text)
+        if own_words(text):
+            return failed + "\n\n" + (talk_tj if tajik else talk)(own_words(text), chat_id), text
+        return failed, text
+    if own_words(text):  # рядом со ссылкой могли написать важное: «с меня просят 200 $ за визу»
+        page += "\n\nТекст сообщения, в котором прислали ссылку:\n" + own_words(text)
     answer = (check_ad_tj if tajik else check_ad)(page)
     return (tj.FROM_LINK if tajik else FROM_LINK).format(host=host) + "\n\n" + answer, PAGE + page
 
@@ -675,11 +728,16 @@ def check_ad_tj(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     if verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
+    elif verdict == "Нормально" and ONE in answer:
+        verdict = "Проверить"
+        codes = None
     if verdict == "Подозрительно":  # вопросы работодателю - не причины, их показываем, только если больше нечего
         codes = [c for c in guess_codes(reasons) if c in NEW_SIGNS] + codes  # новые схемы важнее общих слов
         codes = [c for c in codes if c not in tj.QUESTIONS] or codes
     blocks = [tj.TITLES[verdict]]
-    if verdict == "Нормально":
+    if codes is None:
+        blocks.append(tj.ONE_NOTE)
+    elif verdict == "Нормально":
         blocks.append(tj.SUBTITLES[verdict])
     else:
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
@@ -821,8 +879,16 @@ JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набо
 PAY = re.compile(r"\d[\d .,]*\s*(евро|€|\$|usd|eur|доллар|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|aed|дирхам|тыс|вон\b|won\b)", re.I)
 
 
+STORY = re.compile(r"\?|\b(я|мне|меня|мой|моя|мы|нам|нас|брат\w*|сестр\w*|муж\w*|прос[ия]т|требуют|отправил\w*|заплатил\w*|обману\w*"
+                   r"|забрал\w*|отобрал\w*|не пла\w*|не выпуска\w*|удержива\w*|угрожа\w*|паспорт\w*|долг\w*|привет|здравств\w*|подскаж\w*"
+                   r"|как|сколько|какие|какой|стоит|ман|маро|мо|моро|салом|чанд|чӣ|оё|пардохтам|фиристодам|гирифт\w*|талаб)\b", re.I)
+
+
 def looks_like_ad(text):
     """Явное объявление проверяется сразу, без лишнего запроса к модели."""
+    listed = len(re.findall(r"[,;\n]", text)) >= 2 or JOB.search(text)
+    if 25 <= len(text) < 100 and PAY.search(text) and listed and not STORY.search(text):
+        return True  # короткое объявление: «Кассир в Алматы, 250 000 тенге, магазин Magnum»
     return len(text) >= LONG_AD or (len(text) >= 100 and "?" not in text
                                     and len(set(JOB.findall(text.lower()))) >= 2 and PAY.search(text) is not None)
 
