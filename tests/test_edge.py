@@ -13,6 +13,7 @@ import bot  # noqa: E402
 import links  # noqa: E402
 
 bad = []
+ASK = bot.ask_model
 
 
 def check(name, got, want):
@@ -86,6 +87,21 @@ def photos():
     for name, first, want in (("беда", "БЕДА", "900 800 800"), ("обманули", "ОБМАНУЛИ", "банк")):
         bot.ask_model = lambda *a, first=first, **k: first
         check(f"готовый ответ: {name}", want in go(20, "", text="помогите"), True)
+    os.environ["OPENAI_API_KEY"] = "O"
+    os.environ["LLM_MODEL"] = "openai/gpt-oss-120b,qwen/qwen3.8-27b"
+    check("порядок моделей", [m[2] for m in bot.models()], ["gemini-3.5-flash-lite", "gpt-6-luna", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"])
+    check("порядок для фото", [m[2] for m in bot.vision_models()], ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gpt-6-luna", "qwen/qwen3.8-27b"])
+    asked = []
+
+    def busy(url, payload, *a, **k):
+        asked.append((payload["model"], payload.get("reasoning_effort")))
+        if len(asked) < 3:
+            raise bot.BotError("Языковая модель: ошибка 429")
+        return {"choices": [{"message": {"content": "готово"}}]}
+    real_post, bot.post_json = bot.post_json, busy
+    check("лимит кончился: спрашиваем следующую", (ASK("x"), asked), ("готово", [
+        ("gemini-3.5-flash-lite", None), ("gpt-6-luna", "none"), ("openai/gpt-oss-120b", None)]))
+    bot.post_json = real_post
     calls = []
 
     def down(name):

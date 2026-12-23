@@ -52,7 +52,7 @@ START = """Салом! Я SafeWork. Помогаю не попасться на 
 
 Можно и кнопками внизу.
 
-Я программа и могу ошибаться, решение за вами. Для разговора я недолго помню последние сообщения, а отвечают внешние сервисы языковых моделей: они могут хранить тексты и учиться на них. Число посетителей считается анонимно. Не присылайте паспорт и личные данные."""
+Я программа и могу ошибаться, решение за вами. Для разговора я недолго помню последние сообщения, а отвечают внешние сервисы языковых моделей: они могут хранить тексты и фото и учиться на них. Число посетителей считается анонимно. Не присылайте паспорт и личные данные."""
 
 BTN_CHECK, BTN_AGENCY, BTN_COUNTRY, BTN_BACK = \
     "🔎 Проверить объявление", "🏢 Найти агентство", "🌍 Правила по странам", "⬅️ Назад"
@@ -226,7 +226,7 @@ class LimitError(BotError):
 
 
 def models():
-    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, если задан его ключ, потом остальные.
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, вторым OpenAI, если заданы их ключи, потом остальные.
 
     Выбрана лёгкая модель: 22.12.2026 она отвечала за секунду, а gemini-3.8-flash был перегружен.
     """
@@ -234,11 +234,26 @@ def models():
     if os.environ.get("GEMINI_API_KEY"):
         out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
                     os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"))
+    if os.environ.get("OPENAI_API_KEY"):
+        out.append(("https://api.openai.com/v1", os.environ["OPENAI_API_KEY"].strip(),
+                    os.environ.get("OPENAI_MODEL") or "gpt-6-luna"))
     if os.environ.get("LLM_API_KEY"):
         base = setting("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         out += [(base, os.environ["LLM_API_KEY"].strip(), m.strip())
                 for m in setting("LLM_MODEL").split(",") if m.strip()]
     return out
+
+
+VISION = ("gemini", "gpt-", "qwen")  # эти модели видят картинки, а gpt-oss - нет
+
+
+def vision_models():
+    return with_spare([m for m in models() if any(v in m[2] for v in VISION) and "oss" not in m[2]])
+
+
+def with_spare(queue):
+    """После основной модели Gemini добавляет вторую: у неё отдельный лимит."""
+    return [x for m in queue for x in ([m, (m[0], m[1], "gemini-3.5-flash")] if "googleapis" in m[0] else [m])]
 
 
 def ask_model(prompt, queue=None, wait=90, **params):
@@ -249,8 +264,11 @@ def ask_model(prompt, queue=None, wait=90, **params):
         raise BotError("Не задан ключ языковой модели")
     for i, (base, key, model) in enumerate(queue):
         last = i == len(queue) - 1
+        extra = dict(params)
+        if model.startswith("gpt-6"):  # без рассуждений: быстрее, дешевле и только так принимает temperature=0
+            extra["reasoning_effort"] = "none"
         try:
-            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **params},
+            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **extra},
                                {"Authorization": f"Bearer {key}"}, what="Языковая модель",
                                timeout=wait if last else 15, retry=last and wait > 15)  # ждать есть смысл только у последней
         except BotError as e:
@@ -493,19 +511,18 @@ def download_photo(file_id):
 
 
 def read_photo(photo):
-    """Текст с картинки. Читает только Gemini: запасные модели картинки не видят."""
+    """Текст с картинки. Читают только модели, которые видят картинки."""
     file_id, size, kind = photo
     if size > MAX_PHOTO:
         raise PhotoError("big")
-    gemini = [m for m in models() if "googleapis" in m[0]]
-    gemini += [(base, key, "gemini-3.5-flash") for base, key, _ in gemini]
-    if not gemini:
+    queue = vision_models()
+    if not queue:
         raise PhotoError("bad")
     try:
         image = f"data:{kind};base64," + base64.b64encode(download_photo(file_id)).decode()
         text = ask_model([{"role": "user", "content": [{"type": "text", "text": READ_PHOTO},
                                                        {"type": "image_url", "image_url": {"url": image}}]}],
-                         gemini, wait=40, temperature=0).strip()
+                         queue, wait=40, temperature=0).strip()
     except (BotError, KeyError, TypeError) as e:
         print(f"фото: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
         raise PhotoError("bad") from None
@@ -652,15 +669,14 @@ def find_agency_tj(name):
 
 
 def free_tj(text, chat_id, spare):
-    """Свободный ответ на таджикском. Пишет только Gemini: модели Groq делают в таджикском грубые ошибки,
-    поэтому без Gemini человек получает готовый ответ spare."""
-    gemini = [m for m in models() if "googleapis" in m[0]]
-    gemini += [(base, key, "gemini-3.5-flash") for base, key, _ in gemini]  # на замену: пишет чище, но часто перегружена
-    if not gemini:
+    """Свободный ответ на таджикском. Пишут только Gemini и OpenAI: модели Groq делают в таджикском грубые ошибки,
+    поэтому без первых двух человек получает готовый ответ spare."""
+    queue = with_spare([m for m in models() if "googleapis" in m[0] or "openai.com" in m[0]])
+    if not queue:
         return spare
     try:
         answer = ask_model([{"role": "system", "content": FREE_TJ}, *recall(chat_id),
-                            {"role": "user", "content": hide_personal(text)}], gemini, wait=15).replace("**", "").strip()
+                            {"role": "user", "content": hide_personal(text)}], queue, wait=15).replace("**", "").strip()
     except BotError:
         return spare
     tajik = re.search("[ғӣқӯҳҷ]", answer.lower()) and not re.search("[\u0600-\u06ff]", answer)  # без арабских букв
