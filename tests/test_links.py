@@ -50,7 +50,12 @@ def main():
         check(url, code(links.read_link, url), want)
     check("ссылка в сообщении", links.find_link("Проверь https://hh.ru/vacancy/1, пожалуйста"), "https://hh.ru/vacancy/1")
     check("ссылка без https", links.find_link("t.me/job/15"), "https://t.me/job/15")
-    check("ссылка внутри объявления", links.find_link("Работа " * 30 + "https://site.ru/1"), None)
+    check("ссылка внутри объявления", links.find_link("Работа " * 60 + "https://site.ru/1"), None)
+    share = "Вакансия: https://hh.ru/vacancy/1?from=share_ios\n" + "Переводчик, Москва, 200 000 руб. " * 6 + "\nОтправлено с помощью приложения hh https://hh.ru/mobile?from=share_ios"
+    check("«Поделиться» с длинным текстом", links.find_link(share), "https://hh.ru/vacancy/1?from=share_ios")
+    check("реклама приложения первой", links.find_link("https://hh.ru/mobile?x=1 https://hh.ru/vacancy/1"), "https://hh.ru/vacancy/1")
+    check("сайт без https", links.find_link("dushanbe.hh.tj/vacancy/7"), "https://dushanbe.hh.tj/vacancy/7")
+    check("почта - не ссылка", links.find_link("пишите a@site.ru/hr"), None)
     check("нет ссылки", links.find_link("Салом"), None)
     page = '<script>alert(1)</script><script type="application/ld+json">{"@type":"JobPosting","title":"Повар","description":"&lt;p&gt;Нужен опыт&lt;/p&gt;",' \
            '"hiringOrganization":{"name":"Кафе"},"baseSalary":{"currency":"EUR","value":{"minValue":900,"maxValue":1200,"unitText":"MONTH"}}}</script>'

@@ -17,7 +17,9 @@ import time
 import zlib
 from urllib.parse import quote, urljoin, urlsplit
 
-LINK = re.compile(r"(?:https?://|www\.|(?:t\.me|telegram\.me|hh\.ru|layboard\.com|somon\.tj)/)[^\s<>«»\"]+", re.I)
+LINK = re.compile(r"(?:https?://|www\.|(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,6}/)[^\s<>«»\"]+", re.I)
+PROMO = re.compile(r"hh\.\w+/mobile|apps\.apple\.com|play\.google\.com", re.I)  # реклама приложения рядом со ссылкой
+LONG_NOTE = 350  # столько текста рядом со ссылкой - это уже само объявление
 MAX_BYTES, MAX_TEXT, MAX_HOPS, TIMEOUT = 2_000_000, 7000, 5, 12
 HEADERS = {"User-Agent": "SafeWork/1.0 (https://github.com/SaidZ21/SafeWork)", "Accept": "text/html,text/plain;q=0.9",
            "Accept-Language": "ru,en;q=0.5", "Accept-Encoding": "gzip", "Connection": "close"}
@@ -37,12 +39,17 @@ class Dropped(LinkError):
         super().__init__("bad")
 
 
+def note(text):
+    """Что человек написал кроме ссылок."""
+    return LINK.sub("", text).strip()
+
+
 def find_link(text):
-    """Ссылка, если кроме неё в сообщении почти ничего нет. В длинном объявлении ссылка - просто часть текста."""
-    found = LINK.search(text)
-    if not found or len(LINK.sub("", text).strip()) > 120:
+    """Ссылка на вакансию. В длинном объявлении ссылка - просто часть текста, её не открываем."""
+    found = [m for m in LINK.findall(text) if not PROMO.search(m)]
+    if not found or len(note(text)) >= LONG_NOTE:
         return None
-    link = found.group(0).rstrip(".,;:!?)]}'")
+    link = found[0].rstrip(".,;:!?)]}'")
     return link if link.lower().startswith("http") else "https://" + link
 
 

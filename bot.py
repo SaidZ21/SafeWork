@@ -14,6 +14,7 @@
 Тексты объявлений бот на диск не пишет, последние реплики до часа держит в памяти. Телефоны и имена почтовых ящиков
 скрываются до отправки текста языковой модели.
 """
+import hashlib
 import json
 import os
 import re
@@ -66,8 +67,8 @@ TITLES = {
 }
 SUBTITLES = {
     "Подозрительно": "Что настораживает:",
-    "Проверить": "Напишите работодателю эти вопросы (я ответов на них не знаю):",
-    "Нормально": "Что говорит в пользу объявления:",
+    "Проверить": "Спросите у работодателя, в объявлении этого нет:",
+    "Нормально": "Что понятно из объявления:",
 }
 
 COUNTRY_NAMES = {"TJ": "Таджикистан", "KR": "Корея", "RU": "Россия", "DE": "Германия", "AE": "ОАЭ", "UK": "Великобритания", "PL": "Польша", "NO": "Норвегия"}
@@ -96,6 +97,7 @@ CHAT = """Ты - SafeWork, Telegram-бот, который помогает гр
 
 Как отвечать в третьем случае:
 - Всегда на русском, просто, тепло и коротко, обычно 2-5 предложений. Без разметки, звёздочек и заголовков.
+- Ты умеешь открывать ссылки на вакансии. Никогда не говори, что не можешь читать ссылки: попроси прислать ссылку на саму вакансию или её текст.
 - На приветствие и болтовню ответь по-дружески одной-двумя фразами и скажи, чем можешь помочь.
 - Просьбы не о работе за рубежом (рецепты, уроки, код, новости, стихи) не выполняй, даже частично. Ответь одной фразой, что помогаешь только с работой за рубежом, и предложи помощь с ней.
 - Если просят деньги вперёд за визу, оформление или «гарантию», обещают обойти запрет на въезд, забирают паспорт - прямо скажи, что это тревожный признак, и посоветуй не платить и не отдавать документы.
@@ -121,6 +123,7 @@ FREE_TJ = """Ту SafeWork ҳастӣ, боти Telegram, ки ба шаҳрва
 - Пиши только на таджикском языке, кириллицей, с буквами ғ, ӣ, қ, ӯ, ҳ, ҷ. Простой живой язык, как говорят в Душанбе, обращение на «шумо». Не вставляй русские и персидские слова, если есть обычное таджикское. Перечитай и исправь грамматику перед ответом.
 - Коротко: 1-4 предложения. Без разметки, звёздочек и заголовков.
 - Если человек спрашивает о вакансии или ответе из разговора выше, отвечай по ним. Если в вакансии этого нет (зарплата, адрес, работодатель), так и скажи и посоветуй спросить у работодателя письменно.
+- Бот умеет открывать ссылки на вакансии. Никогда не говори, что не можешь читать ссылки.
 - На приветствие и болтовню ответь дружелюбно и скажи, чем можешь помочь.
 - Просьбы не о работе за рубежом не выполняй: одной фразой скажи, что помогаешь только с работой за рубежом.
 - Если просят деньги вперёд, забирают паспорт или обещают обойти запрет на въезд, скажи, что это опасный признак, и посоветуй не платить и не отдавать паспорт.
@@ -216,7 +219,7 @@ def models():
     return out
 
 
-def ask_model(prompt, queue=None, wait=90):
+def ask_model(prompt, queue=None, wait=90, **params):
     """prompt - строка или готовый список реплик. Если модель не отвечает, спрашивает следующую."""
     messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
     queue = queue or models()
@@ -225,7 +228,7 @@ def ask_model(prompt, queue=None, wait=90):
     for i, (base, key, model) in enumerate(queue):
         last = i == len(queue) - 1
         try:
-            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages},
+            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **params},
                                {"Authorization": f"Bearer {key}"}, what="Языковая модель",
                                timeout=wait if last else 15, retry=last and wait > 15)  # ждать есть смысл только у последней
         except BotError as e:
@@ -317,20 +320,56 @@ def free_mail(ad):
     return FREE_MAIL.search(ad) is not None
 
 
+AGENCY = re.compile(r"агентств|посредник|рекрут|кадров|аутстаф|аутсорс|вахт|подбор\w* персонал|staff|recruit", re.I)
+
+
+def tips(info, country, ad):
+    """Правила страны. Реестр агентств в России нужен, только если в объявлении есть посредник или вахта."""
+    if country != "RU" or AGENCY.search(ad):
+        return info
+    return "\n".join(line for line in info.split("\n") if "rostrud" not in line)
+
+
+_checked = {}
+_checked_lock = threading.Lock()
+
+
+def judge(ad):
+    """Ответ модели на объявление. Запрос один и тот же на обоих языках, случайность выключена,
+    а повторно присланное объявление получает прежний ответ: иначе вердикт мог меняться от раза к разу."""
+    key = hashlib.sha256(" ".join(ad.split()).encode()).digest()
+    with _checked_lock:
+        if key in _checked:
+            return _checked[key]
+    answer = ask_model(build_prompt(ad, codes=True), temperature=0)
+    parse_answer(answer)  # ответ не по формату не запоминаем
+    with _checked_lock:
+        if len(_checked) >= 500:
+            _checked.clear()
+        _checked[key] = answer
+    return answer
+
+
 def check_ad(ad):
-    verdict, reasons, agency, country = parse_answer(ask_model(build_prompt(ad)))
+    verdict, reasons, agency, country = parse_answer(judge(ad))
     if verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
         reasons = ["почему почта на бесплатном сервисе, а не на сайте компании: сверьте её с официальным сайтом"]
     blocks = [TITLES[verdict]]
+    ask = []
+    if verdict == "Нормально":  # советы «уточните…» - отдельно от того, что в объявлении понятно
+        ask = [r for r in reasons if r.lower().startswith("уточн") and not ("зарплат" in r.lower() and PAY.search(ad))]
+        reasons = [r for r in reasons if not r.lower().startswith("уточн")]
     if reasons:
         blocks.append(SUBTITLES[verdict] + "\n" + "\n".join("- " + r for r in reasons[:5]))
+    if ask:
+        blocks.append("Перед откликом:\n" + "\n".join("- " + r for r in ask))
     if agency and country in registry.AUTO:
         blocks.append(f"Реестр, поиск «{agency}»\n" + look_up(agency, [country]) +
                       "\nРеестр не доказывает, что объявление от этой компании: сверьте телефон и почту "
                       "с её официальным сайтом. Прямого работодателя в реестре агентств может не быть.")
     if country:
-        blocks.append("Как проверить. " + COUNTRY_INFO[country])
+        blocks.append("Как проверить. " + tips(COUNTRY_INFO[country], country, ad))
     blocks.append(REMINDER)
     return "\n\n".join(blocks)
 
@@ -364,7 +403,11 @@ def answer_text(text, chat_id, tajik=False):
     try:
         host, page = open_link(link)
     except links.LinkError as e:
+        if looks_like_ad(links.note(text)):  # страница закрыта, но условия есть в самом сообщении
+            return (check_ad_tj if tajik else check_ad)(text), text
         return (tj.LINK_ERRORS if tajik else LINK_ERRORS)[e.code], text
+    if len(links.note(text)) > 120:  # рядом со ссылкой могли написать важное, например про оплату
+        page += "\n\nТекст сообщения, в котором прислали ссылку:\n" + links.note(text)
     answer = (check_ad_tj if tajik else check_ad)(page)
     return (tj.FROM_LINK if tajik else FROM_LINK).format(host=host) + "\n\n" + answer, PAGE + page
 
@@ -437,7 +480,7 @@ def guess_codes(reasons):
 
 
 def check_ad_tj(ad):
-    answer = ask_model(build_prompt(ad, codes=True))
+    answer = judge(ad)
     verdict, reasons, agency, country = parse_answer(answer)
     found = re.search(r"^\W*КОДЫ\W*\|(.*)$", answer, flags=re.M | re.I)
     plain = str.maketrans("ҒӢҚӮҲҶ", "ГИКУХЧ")  # модель может написать код обычными буквами
@@ -462,7 +505,7 @@ def check_ad_tj(ad):
     if agency and country in registry.AUTO:
         blocks.append(look_up_tj(agency, [country]) + "\n" + tj.AGENCY_NOTE)
     if country:
-        blocks.append(tj.INFO[country])
+        blocks.append(tips(tj.INFO[country], country, ad))
     return "\n\n".join(blocks + [tj.REMINDER])
 
 
@@ -526,7 +569,7 @@ def menu_tj(text, chat_id, question):
     if not allowed(chat_id):
         return tj.TOO_MANY, MAIN_TJ
     telegram("sendChatAction", chat_id=chat_id, action="typing")
-    if command == "/agency" or (question == tj.ASK_AGENCY and len(text) <= 80):
+    if command == "/agency" or (question == tj.ASK_AGENCY and len(text) <= 80 and not links.find_link(text)):
         answer = find_agency_tj(rest if command == "/agency" else text)
     else:
         answer, text = answer_text(text, chat_id, tajik=True)
@@ -580,7 +623,7 @@ def find_agency(name):
 
 
 JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набор|набира|приглаша|оклад|зарплат|график|смен[аы]|опыт", re.I)
-PAY = re.compile(r"\d[\d .,]*\s*(евро|€|\$|usd|eur|доллар|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|aed|дирхам|тыс)", re.I)
+PAY = re.compile(r"\d[\d .,]*\s*(евро|€|\$|usd|eur|доллар|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|aed|дирхам|тыс|вон\b|won\b)", re.I)
 
 
 def looks_like_ad(text):
@@ -640,7 +683,7 @@ def reply_to(text, chat_id, question=""):
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     if command == "/agency":
         answer = find_agency(rest)
-    elif question == ASK_AGENCY and len(text) <= 80:
+    elif question == ASK_AGENCY and len(text) <= 80 and not links.find_link(text):
         answer = find_agency(text)
     else:
         answer, text = answer_text(text, chat_id)
@@ -648,9 +691,23 @@ def reply_to(text, chat_id, question=""):
     return answer, MAIN
 
 
+def send(**params):
+    """Если соединение с Telegram не установилось, пробует ещё раз: иначе человек остаётся без ответа."""
+    try:
+        telegram("sendMessage", **params)
+    except BotError as e:
+        if "URLError" not in str(e):
+            raise
+        time.sleep(1)
+        telegram("sendMessage", **params)
+
+
 def handle(message):
     chat_id = message["chat"]["id"]
     text = (message.get("text") or message.get("caption") or "").strip()
+    hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
+    if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
+        text += "\n" + hidden[0]
     try:
         question = (message.get("reply_to_message") or {}).get("text", "")
         answer, markup = reply_to(text, chat_id, question) if text else \
@@ -667,8 +724,8 @@ def handle(message):
             answer, markup = tj.FAILED + "\n\n" + tj.REMINDER, MAIN_TJ
     try:
         for i in range(0, len(answer), 4000):
-            telegram("sendMessage", chat_id=chat_id, text=answer[i:i + 4000],
-                     link_preview_options={"is_disabled": True}, reply_markup=markup)
+            send(chat_id=chat_id, text=answer[i:i + 4000],
+                 link_preview_options={"is_disabled": True}, reply_markup=markup)
     except BotError as e:
         print(f"не отправлено: {e}", file=sys.stderr)
     if not text.startswith("/stats"):
