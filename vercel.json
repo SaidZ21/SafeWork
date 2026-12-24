@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/index.py": { "maxDuration": 300, "includeFiles": "{prompt.md,bot.py,check_registry.py,links.py,stats.py,texts_tj.py}" }
+    "api/index.py": { "maxDuration": 300, "includeFiles": "{prompt.md,bot.py,check_registry.py,links.py,simple.py,stats.py,texts_tj.py}" }
   },
   "rewrites": [{ "source": "/", "destination": "/api" }]
 }
