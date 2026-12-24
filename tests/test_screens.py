@@ -25,8 +25,8 @@ from phrases import PHRASES  # noqa: E402
 bad, count = [], 0
 ASK, JUDGE, OPEN, READ = bot.ask_model, bot.judge, bot.open_link, bot.read_photo
 # надписи записаны здесь ещё раз словами: если сравнивать с переменными бота, подмену текста не заметить
-LABELS = {"ru": ("Правила для ", "👍 Помогло", "👎 Не помогло"),
-          "tj": ("Қоидаҳо барои ", "👍 Кӯмак кард", "👎 Кӯмак накард")}
+LABELS = {"ru": ("Правила для ", "👍 Помогло", "👎 Не помогло", "📤 Отправить другу"),
+          "tj": ("Қоидаҳо барои ", "👍 Кӯмак кард", "👎 Кӯмак накард", "📤 Ба дӯст фиристодан")}
 INSIDE = re.compile(r"[{}]|\bNone\b|\*\*|КОДЫ|АГЕНТСТВО|ОБЪЯВЛЕНИЕ|ОБМАНУЛИ|БЕДА|\bСТРАНА\b|</?объявление|БЕЗ ВТОРОЙ| \| |\b(" + "|".join(tj.SIGNS) + r")\b")
 AD = {"ru": "Склад в Польше, 2500 евро, жильё, договор", "tj": "Дар Полша анбор, моҳе 5000 злотий, хобгоҳ ҳаст, шартнома"}
 
@@ -43,6 +43,8 @@ sent, pressed = [], []
 
 
 def telegram(method, **p):
+    if method == "getMe":
+        return {"username": "SafeWorkTJ_bot"}
     if method == "sendMessage":
         sent.append(p)
     elif method != "sendChatAction":
@@ -61,7 +63,7 @@ def clean(name, p):
     for row in (p.get("reply_markup") or {}).get("inline_keyboard", []):
         for b in row:
             check(f"{name}: надпись помещается", len(b["text"]) <= 30 // len(row) and not INSIDE.search(b["text"]), b["text"])
-            check(f"{name}: метка кнопки", 0 < len(b["callback_data"].encode()) <= 64, b)
+            check(f"{name}: метка кнопки", 0 < len(b.get("callback_data", "").encode()) <= 64 or b.get("url", "").startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2FSafeWorkTJ_bot&text="), b)
 
 
 _chat = itertools.count(1000)
@@ -87,13 +89,13 @@ def verdicts():
         p = say(name, text=AD[lang])
         check(f"{name}: заголовок", p["text"].startswith((tj.TITLES if lang == "tj" else bot.TITLES)[verdict]), p["text"][:60])
         rows = p["reply_markup"]["inline_keyboard"]
-        rules, up, down = LABELS[lang]
+        rules, up, down, friend = LABELS[lang]
         stop = verdict == "Подозрительно" and code in bot.STOP
         check(f"{name}: совет не откликаться", ((tj if lang == "tj" else bot).ADVICE_STOP in p["text"]) == stop, p["text"])
-        want = ([rules] if country != "нет" else []) + [up, down]
+        want = ([rules] if country != "нет" else []) + [up, down, friend]
         got = [b["text"] for r in rows for b in r]
         check(f"{name}: кнопки", len(got) == len(want) and all(w in g for w, g in zip(want, got)), got)
-        for b in [b for r in rows for b in r]:
+        for b in [b for r in rows for b in r if "url" not in b]:
             sent.clear()
             pressed.clear()
             bot.press({"id": "1", "data": b["callback_data"], "message": {"message_id": 1, "chat": {"id": 1, "type": "private"}, "reply_markup": p["reply_markup"]}})
@@ -250,7 +252,7 @@ def agencies():
     try:
         bot.stats.day = lambda shift=0: "2026-12-24"
         ask("ru", "Olden Job")
-        check("копии сохранены", {k for k in base if k.count(":") == 2} == {"sw:reg:NO", "sw:reg:PL", "sw:reg:CZ", "sw:reg:LT"}, list(base))
+        check("копии сохранены", {k for k in base if k.startswith("sw:reg") and k.count(":") == 2} == {"sw:reg:NO", "sw:reg:PL", "sw:reg:CZ", "sw:reg:LT"}, list(base))
         check("копия за сегодня: сайт не нужен", "есть в официальном реестре Польши" in ask("ru", "Olden Job", PL=None) and "копии" not in ask("ru", "Olden Job", PL=None))
         bot.stats.day = lambda shift=0: "2027-01-10"
         text = ask("ru", "Olden Job", PL=None)

@@ -18,5 +18,6 @@ jobs:
           python-version: "3.12"
       - run: python tests/test_screens.py
       - run: python tests/test_edge.py
+      - run: python tests/test_contract.py
       - run: python tests/test_links.py
       - run: python tests/test_stats.py

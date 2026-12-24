@@ -1,7 +1,7 @@
-"""Анонимный счётчик: сколько людей пользуется ботом и какие ответы они получают. Здесь же память готовых оценок
-и копии открытых реестров.
+"""Анонимный счётчик: сколько людей пользуется ботом и какие ответы они получают. Здесь же память готовых оценок,
+копии открытых реестров и короткая память разговора.
 
-Не сохраняются тексты, имена и номера чатов. Люди считаются через HyperLogLog в Redis: база хранит
+Счётчик не сохраняет тексты, имена и номера чатов. Люди считаются через HyperLogLog в Redis: база хранит
 только отпечаток для подсчёта уникальных посетителей, восстановить из него людей нельзя. Поэтому число
 людей приблизительное, обычно с точностью около 1%.
 
@@ -33,6 +33,11 @@ def database():
                 if token:
                     return url.rstrip("/"), token
     return None
+
+
+# что помнится о разговоре и сколько секунд. Телефоны, почта, карты и паспорта скрыты до записи, /forget удаляет всё сразу
+# talk - обычный разговор, private - разговор, пока помнится договор: его видит только Gemini
+MEMORY = {"talk": 3600, "private": 3600, "ad": 7 * DAY, "contract": 3600}
 
 
 def owner():
@@ -70,15 +75,79 @@ def kind(answer):
     return VERDICTS[found.group(1)] if found else "talk"
 
 
-def count(chat_id, answer, linked=False):
+def fingerprint(chat_id):
+    """Вместо номера чата в базе лежит его отпечаток: без токена бота номер по нему не узнать."""
+    return hmac.new(os.environ.get("TELEGRAM_TOKEN", "").encode(), str(chat_id).encode(), hashlib.sha256).hexdigest()
+
+
+def names(chat_id):
+    return [f"sw:{name}:{fingerprint(chat_id)}" for name in MEMORY]
+
+
+def keep(chat_id, epoch=0, **items):
+    """Запоминает части разговора, см. MEMORY. Сбой базы не мешает боту. epoch - номер разговора из kept():
+    если за время проверки человек нажал /forget, номер стал другим, и записанное сразу удаляется."""
+    if not database():
+        return
+    try:
+        commands = [["SET", f"sw:{name}:{fingerprint(chat_id)}", json.dumps(value, ensure_ascii=False), "EX", MEMORY[name]] for name, value in items.items()]
+        now = run(commands + [["GET", "sw:epoch:" + fingerprint(chat_id)]], timeout=3)[-1]
+        if int(now or 0) != epoch:
+            run([["DEL"] + names(chat_id)], timeout=3)
+    except Exception as e:
+        print(f"память разговора: {e.__class__.__name__}", file=sys.stderr)
+
+
+def kept(chat_id):
+    """Словарь с частями разговора (чего нет, то None) и его номером epoch. None, если базы нет или она не ответила."""
+    if not database():
+        return None
+    try:
+        *found, epoch = run([["MGET"] + names(chat_id) + ["sw:epoch:" + fingerprint(chat_id)]], timeout=3)[0]
+        return {**{name: json.loads(value) if value else None for name, value in zip(MEMORY, found)}, "epoch": int(epoch or 0)}
+    except Exception as e:
+        print(f"память разговора: {e.__class__.__name__}", file=sys.stderr)
+        return None
+
+
+def forget(chat_id):
+    """Удаляет всё, что помнится о разговоре. False, если база не ответила."""
+    if not database():
+        return True
+    try:
+        epoch = "sw:epoch:" + fingerprint(chat_id)
+        run([["INCR", epoch], ["EXPIRE", epoch, DAY], ["DEL"] + names(chat_id)], timeout=5)
+        return True
+    except Exception as e:
+        print(f"память разговора: {e.__class__.__name__}", file=sys.stderr)
+        return False
+
+
+def reserve(chat_id, message_id, what, per_person, per_day):
+    """Место для одного платного запроса, до самого запроса: ok, person, all, again (сообщение уже обрабатывается) или down.
+    what - pdf или compare, у них разные счётчики."""
+    who, today = fingerprint(chat_id), f"sw:{what}:{day()}"
+    try:
+        if run([["SET", f"sw:{what}:{who}:{message_id}", "1", "NX", "EX", DAY]])[0] != "OK":
+            return "again"
+        mine = run([["INCR", f"{today}:{who}"], ["EXPIRE", f"{today}:{who}", DAY]])[0]
+        if int(mine) > per_person and str(chat_id) != owner():
+            return "person"  # такая попытка не занимает место в общем лимите
+        return "all" if int(run([["INCR", today], ["EXPIRE", today, DAY]])[0]) > per_day else "ok"
+    except Exception as e:
+        print(f"лимит {what}: {e.__class__.__name__}", file=sys.stderr)
+        return "down"
+
+
+def count(chat_id, answer, linked=False, contract=False):
     """Добавляет одно обращение. Сообщения владельца не считаются. Сбой счётчика не мешает боту."""
     if not database() or str(chat_id) == owner():
         return
-    person = hmac.new(os.environ.get("TELEGRAM_TOKEN", "").encode(), str(chat_id).encode(), hashlib.sha256).hexdigest()
+    person = fingerprint(chat_id)
     today = day()
     commands = [["PFADD", "sw:people", person], ["PFADD", "sw:people:" + today, person],
                 ["EXPIRE", "sw:people:" + today, KEEP], ["EXPIRE", "sw:day:" + today, KEEP]]
-    for field in ["all", kind(answer)] + (["link"] if linked else []):
+    for field in ["all", "contract" if contract else kind(answer)] + (["link"] if linked else []):
         commands[:0] = [["HINCRBY", "sw:total", field, 1], ["HINCRBY", "sw:day:" + today, field, 1]]
     try:
         run(commands)
@@ -188,6 +257,7 @@ def report(chat_id):
         checks = sum(n.get(v, 0) for v in VERDICTS.values())
         return (f"{title}\nЛюдей: {count}\nСообщений: {n.get('all', 0)}\nПроверок объявлений: {checks}\n"
                 f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}\n"
+                f"Договоров: {n.get('contract', 0)}\n"
                 f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}")
     import bot
     names = bot.registry.AUTO

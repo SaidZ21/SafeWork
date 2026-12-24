@@ -3,12 +3,12 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
-      "includeFiles": "{prompt.md,bot.py,check_registry.py,links.py,simple.py,stats.py,texts_tj.py}"
+      "includeFiles": "{prompt.md,prompt_contract.md,bot.py,check_registry.py,contract.py,links.py,simple.py,stats.py,texts_tj.py}"
     },
     "api/refresh.py": {
       "regions": ["arn1"],
       "maxDuration": 300,
-      "includeFiles": "{prompt.md,bot.py,check_registry.py,links.py,simple.py,stats.py,texts_tj.py}"
+      "includeFiles": "{prompt.md,prompt_contract.md,bot.py,check_registry.py,contract.py,links.py,simple.py,stats.py,texts_tj.py}"
     }
   },
   "rewrites": [
