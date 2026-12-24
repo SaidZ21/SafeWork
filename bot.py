@@ -80,7 +80,8 @@ ADVICE = {
 }
 ADVICE_STOP = "Лучше не откликайтесь на это предложение. Не отправляйте паспорт, карту и деньги."
 STOP = {"КУРЕР", "АРТИШ", "МАРКАЗ", "СУПОРИШ", "АНКЕТА", "МАБЛАҒ", "САРҲАД"}  # с такими не переписываются
-COPY, UP, DOWN, THANKS = "📋 Скопировать сообщение работодателю", "👍 Помогло", "👎 Не помогло", "Спасибо! Это поможет сделать бота лучше."
+# надписи короткие: длинные на телефоне обрезаются
+COPY, LIKE, DISLIKE, THANKS = "📋 Письмо работодателю", "👍 Помогло", "👎 Не помогло", "Спасибо! Это поможет сделать бота лучше."
 # готовое сообщение работодателю, Telegram копирует не больше 256 знаков
 LETTER = {
     "деньги": "Здравствуйте! Пришлите, пожалуйста, название и регистрационный номер компании и проект трудового договора. Напишите, за что и кому нужно платить. До подписания договора я ничего не плачу.",
@@ -1034,7 +1035,7 @@ def buttons(tajik):
     if _found.country in COUNTRY_INFO:
         text = tj.RULES.format(tj.COUNTRY_NAMES[_found.country]) if tajik else f"Правила для {COUNTRY_OF[_found.country]}"
         rows.append([{"text": f"{FLAGS[_found.country]} {text}", "callback_data": f"rules:{_found.country}:{lang}"}])
-    rows.append([{"text": words.UP, "callback_data": f"vote:up:{lang}"}, {"text": words.DOWN, "callback_data": f"vote:down:{lang}"}])
+    rows.append([{"text": words.LIKE, "callback_data": f"vote:up:{lang}"}, {"text": words.DISLIKE, "callback_data": f"vote:down:{lang}"}])
     return {"inline_keyboard": rows}
 
 

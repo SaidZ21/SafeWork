@@ -2,6 +2,7 @@
 
 Запуск: python tests/test_edge.py
 """
+import ast
 import io
 import os
 import sys
@@ -193,7 +194,16 @@ def photos():
     bot.handle({"chat": {"id": 50, "type": "private"}, "text": ad})
     p = said[-1][1]
     rows = p["reply_markup"]["inline_keyboard"]
-    check("кнопки под ответом", [[b["text"] for b in r] for r in rows], [[bot.COPY], ["🇵🇱 Правила для Польши"], [bot.UP, bot.DOWN]])
+    check("кнопки под ответом", [[b["text"] for b in r] for r in rows], [["📋 Письмо работодателю"], ["🇵🇱 Правила для Польши"], ["👍 Помогло", "👎 Не помогло"]])
+    long = []
+    for tajik in (False, True):
+        for bot._found.country in bot.COUNTRY_INFO:
+            for row in bot.buttons(tajik)["inline_keyboard"]:
+                long += [b["text"] for b in row if len(b["text"]) > 30 // len(row) or "{" in b["text"]]
+    check("надписи помещаются на кнопках", long, [])
+    names = [t.id for n in ast.parse(open(bot.__file__, encoding="utf-8").read()).body if isinstance(n, ast.Assign)
+             for x in n.targets for t in ast.walk(x) if isinstance(t, ast.Name)]
+    check("одно имя не занято дважды", {n for n in names if names.count(n) > 1}, set())
     check("письмо про деньги", rows[0][0]["copy_text"]["text"], bot.LETTER["деньги"])
     head = p["entities"][0]
     check("заголовок жирный", p["text"].encode("utf-16-le")[head["offset"] * 2:(head["offset"] + head["length"]) * 2].decode("utf-16-le"), bot.TITLES["Подозрительно"])
