@@ -194,7 +194,7 @@ def photos():
     bot.handle({"chat": {"id": 50, "type": "private"}, "text": ad})
     p = said[-1][1]
     rows = p["reply_markup"]["inline_keyboard"]
-    check("кнопки под ответом", [[b["text"] for b in r] for r in rows], [["📋 Письмо работодателю"], ["🇵🇱 Правила для Польши"], ["👍 Помогло", "👎 Не помогло"]])
+    check("кнопки под ответом", [[b["text"] for b in r] for r in rows], [["🇵🇱 Правила для Польши"], ["👍 Помогло", "👎 Не помогло"]])
     long = []
     for tajik in (False, True):
         for bot._found.country in bot.COUNTRY_INFO:
@@ -204,7 +204,6 @@ def photos():
     names = [t.id for n in ast.parse(open(bot.__file__, encoding="utf-8").read()).body if isinstance(n, ast.Assign)
              for x in n.targets for t in ast.walk(x) if isinstance(t, ast.Name)]
     check("одно имя не занято дважды", {n for n in names if names.count(n) > 1}, set())
-    check("письмо про деньги", rows[0][0]["copy_text"]["text"], bot.LETTER["деньги"])
     head = p["entities"][0]
     check("заголовок жирный", p["text"].encode("utf-16-le")[head["offset"] * 2:(head["offset"] + head["length"]) * 2].decode("utf-16-le"), bot.TITLES["Подозрительно"])
     check("все заголовки выделены", len(p["entities"]), 3)
@@ -224,28 +223,18 @@ def photos():
     said.clear()
     bot.press({"id": "1", "data": "vote:up:ru", "message": message})
     left = said[-1][1]["reply_markup"]["inline_keyboard"]
-    check("оценка учтена, кнопки оценки исчезли", (votes, said[0][1]["text"], len(left)), (["up"], bot.THANKS, 2))
+    check("оценка учтена, кнопки оценки исчезли", (votes, said[0][1]["text"], len(left)), (["up"], bot.THANKS, 1))
     bot.press({"id": "2", "data": "vote:down:ru", "message": {**message, "reply_markup": {"inline_keyboard": left}}})
     check("второй раз оценить нельзя", votes, ["up"])
 
-    def shown(answer, text):
-        bot.judge = lambda ad: answer
-        said.clear()
-        bot.handle({"chat": {"id": 51, "type": "private"}, "text": text})
-        rows = said[-1][1]["reply_markup"]["inline_keyboard"]
-        return said[-1][1]["text"], next((b["copy_text"]["text"] for r in rows for b in r if "copy_text" in b), None)
     for answer, text, stop in (
             ("1 | К | Подозрительно | курьер забирает конверты\nАГЕНТСТВО | нет | RU\nКОДЫ | КУРЕР", "Курьер в Москве, 15000 руб в день, забирать конверты", bot.ADVICE_STOP),
             ("1 | К | Подозрительно | военный контракт\nАГЕНТСТВО | нет | RU\nКОДЫ | ДАРОМАД", "Водитель, новые территории, 210000 руб, контракт", bot.ADVICE_STOP),
             ("1 | К | Подозрительно | лифофа\nАГЕНТСТВО | нет | RU\nКОДЫ | КУРЕР", "Ба Русия курйер лозим, рӯзе 10000 рубл, лифофаҳоро мебаред", bot.tj.ADVICE_STOP)):
-        a, copied = shown(answer, text)
-        check(f"не откликаться: {text[:22]}", (stop in a, copied), (True, None))
-    a, copied = shown("1 | С | Проверить | Кто подпишет трудовой договор?; какая ставка в час?; " + "Очень длинный вопрос " * 12 + "?\nАГЕНТСТВО | нет | нет", "Склад в Польше, жильё, 2500 евро, срочно")
-    check("вопросы попали в письмо", "Кто подпишет трудовой договор?\nКакая ставка в час?" in copied and "Очень" not in copied, True)
-    _, copied = shown("1 | С | Проверить | Кто подпишет договор?\nАГЕНТСТВО | нет | нет\nКОДЫ | КОРФАРМО", "Дар Полша анбор, моҳе 5000 злотий, хобгоҳ ҳаст")
-    check("письмо на языке объявления", copied.startswith("Салом!") and "Корфармо кист" in copied, True)
-    every = list(bot.LETTER.values()) + list(bot.tj.LETTER.values())
-    check("письма не длиннее 256 знаков", [t for t in every if len(t) > 256], [])
+        bot.judge = lambda ad, answer=answer: answer
+        said.clear()
+        bot.handle({"chat": {"id": 51, "type": "private"}, "text": text})
+        check(f"не откликаться: {text[:22]}", stop in said[-1][1]["text"], True)
     bot.handle({"chat": {"id": 50, "type": "private"}, "text": "/start"})
     check("после меню кнопки нет", said[-1][1]["reply_markup"], bot.MAIN)
     calls = []

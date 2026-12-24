@@ -1,0 +1,22 @@
+# Проверка при каждом обновлении кода. Без ключей и без запросов к моделям.
+name: Тесты
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tests/test_screens.py
+      - run: python tests/test_edge.py
+      - run: python tests/test_links.py
+      - run: python tests/test_stats.py

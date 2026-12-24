@@ -22,7 +22,6 @@ import io
 import json
 import re
 import socket
-import sys
 import urllib.parse
 import urllib.request
 
