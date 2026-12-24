@@ -5,6 +5,7 @@ Telegram и модели подставные. Тест проходит все 
 Запуск: python tests/test_screens.py
 """
 import itertools
+import json
 import os
 import re
 import sys
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="first,second")
 import bot  # noqa: E402
+import check_registry as registry  # noqa: E402
 import links  # noqa: E402
 import simple  # noqa: E402
 import texts_tj as tj  # noqa: E402
@@ -168,6 +170,9 @@ ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW A
                ["BIG ORANGE MEDIA LTD", "Reigate", "Skilled Worker", "Worker (A rating)"]]}
 
 
+REAL_LOAD = dict(registry.LOAD)
+
+
 def registers(**rows):
     """Подставные реестры. None - сайт реестра не отвечает."""
     def load(found):
@@ -247,6 +252,7 @@ def agencies():
         check("копии больше месяца не верим", "есть в официальном реестре Польши" not in text and "Реестр Польши сейчас не отвечает" in text, text)
 
         base.clear()
+        sleep, bot.time.sleep = bot.time.sleep, lambda seconds: None
         told = []
         for date in ("2027-02-01", "2027-02-02", "2027-02-03", "2027-02-04", "2027-02-05"):
             bot.stats.day = lambda shift=0, date=date: date
@@ -262,6 +268,17 @@ def agencies():
         registers()
         base.pop("sw:reg:try")
         bot.refresh_registries()
+        flaky = iter((OSError, OSError, None))  # два отказа, потом ответ
+
+        def sometimes():
+            error = next(flaky)
+            if error:
+                raise error
+            return "2026-12-24", ROWS["NO"]
+        sometimes.cache_clear = lambda: None
+        bot.registry.LOAD["NO"] = sometimes
+        check("реестр отвечает через раз: пробуем ещё", bot.download_registry("NO")[1] == ROWS["NO"])
+        bot.time.sleep = sleep
         check("реестр ожил: отметка снята", "🇵🇱 скачан 05.02.2027\n" in bot.stats.report(77), bot.stats.report(77))
     finally:
         bot.stats.run, bot.stats.database, bot.stats.day = real, was, day
@@ -392,6 +409,25 @@ def confirmed():
     bot.judge = JUDGE
 
 
+def gaps():
+    """В настоящих реестрах бывают неполные записи. Из-за одной такой строки нельзя потерять весь реестр."""
+    was, real = registry.get, dict(REAL_LOAD)
+    norway = {"metadata": {"datoTidGenerert": "2026-12-24T05:00"}, "data": [{"navn": None}, {"navn": "Tom AS"}, {"navn": " Nord AS ", "organisasjonsnummer": 9, "godkjenningsstatus": "Godkjent",
+                                                                                                                "forretningsadresse": None}]}
+    poland = {"lista": [{"nazwaAgencji": None}, {"nazwaAgencji": "Pusta"}, {"nazwaAgencji": "Praca", "nrWRejestrze": 5, "miejscowosc": None}]}
+    try:
+        for country, data, names in (("NO", norway, ["Tom AS", "Nord AS"]), ("PL", poland, ["Pusta", "Praca"])):
+            registry.get = lambda *a, data=data, **k: json.dumps(data).encode()
+            real[country].cache_clear()
+            rows = real[country]()[1]
+            check(f"{country}: неполные записи не мешают", [x[0] for x in rows] == names, rows)
+            check(f"{country}: запись без статуса - не одобрено", country != "NO" or registry.problem("NO", rows[0]) == "stopped")
+            check(f"{country}: неполная запись показывается", all(registry.describe(country, [x]) for x in rows))
+            real[country].cache_clear()
+    finally:
+        registry.get = was
+
+
 def over_limit():
     """Человек исчерпал сообщения за час. Просьба о помощи всё равно проходит, остальное ждёт."""
     was, bot.ask_model = bot.ask_model, None  # модель здесь спрашивать нельзя
@@ -507,7 +543,7 @@ def main():
     bot.stats.count = bot.stats.vote = lambda *a, **k: None
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, confirmed, over_limit, models, meaning):
+        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, confirmed, gaps, over_limit, models, meaning):
             part()
     finally:
         sys.stderr = log

@@ -71,8 +71,8 @@ UK_PAGE = "https://www.gov.uk/api/content/government/publications/register-of-li
 def load_norway():
     reg = json.loads(get(NO_API))
     return reg["metadata"]["datoTidGenerert"][:10], [
-        [x["navn"].strip(), str(x["organisasjonsnummer"]), (x.get("forretningsadresse") or {}).get("poststed") or "",
-         x["godkjenningsstatus"]] for x in reg["data"]]
+        [x["navn"].strip(), str(x.get("organisasjonsnummer") or ""), (x.get("forretningsadresse") or {}).get("poststed") or "",
+         x.get("godkjenningsstatus") or ""] for x in reg["data"] if x.get("navn")]  # бывают записи без названия
 
 
 @functools.lru_cache(None)
@@ -80,8 +80,8 @@ def load_poland():
     body = json.dumps({"stronicowanie": {"strona": 0, "rozmiarStrony": 20000}}).encode()
     rows = json.loads(get(PL_API, body, {"Content-Type": "application/json"}))["lista"]
     return time.strftime("%Y-%m-%d"), [
-        [x["nazwaAgencji"].strip(), str(x["nrWRejestrze"]), x["miejscowosc"] or "", x.get("uslugiDlaCudzoziemcow") or "",
-         "zakaz" if x.get("zakazProwDzialalnosci") else "zawieszona" if x.get("zawieszenie") == "tak" else ""] for x in rows]
+        [x["nazwaAgencji"].strip(), str(x.get("nrWRejestrze") or ""), x.get("miejscowosc") or "", x.get("uslugiDlaCudzoziemcow") or "",
+         "zakaz" if x.get("zakazProwDzialalnosci") else "zawieszona" if x.get("zawieszenie") == "tak" else ""] for x in rows if x.get("nazwaAgencji")]
 
 
 @functools.lru_cache(None)

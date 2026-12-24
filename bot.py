@@ -464,6 +464,19 @@ def registry_rows(country):
     return _rows[country][1:]
 
 
+def download_registry(country, tries=3, pause=20):
+    """Норвежский реестр отвечает через раз, поэтому ночью бот спокойно пробует ещё."""
+    while True:
+        try:
+            registry.LOAD[country].cache_clear()
+            return registry.LOAD[country]()
+        except OSError:
+            tries -= 1
+            if not tries:
+                raise
+            time.sleep(pause)
+
+
 def refresh_registries():
     """Раз в сутки скачивает реестры, чтобы копии были свежими и без вопросов людей. Возвращает строки для служебной страницы.
     Если реестр не отвечает три дня подряд, пишет об этом владельцу."""
@@ -472,8 +485,7 @@ def refresh_registries():
     out = []
     for c in registry.AUTO:
         try:
-            registry.LOAD[c].cache_clear()
-            date, rows = registry.LOAD[c]()
+            date, rows = download_registry(c)
             stats.save_copy(c, date, rows if c in COPY else None)
             out.append(f"{c}: {len(rows)} записей, данные от {date}")
         except Exception as e:
