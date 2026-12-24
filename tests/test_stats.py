@@ -27,6 +27,7 @@ def fake_base(url, commands, headers=None, **_):
         elif name == "HINCRBY":
             numbers[a[0]][a[1]] += a[2]
         out.append({"result": {"PFCOUNT": lambda: len(set().union(*(people[k] for k in a))),
+                               "MGET": lambda: [None] * len(a),
                                "HGETALL": lambda: [str(x) for kv in numbers[a[0]].items() for x in kv]}.get(name, lambda: 1)()})
     return out
 

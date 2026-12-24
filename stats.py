@@ -8,6 +8,7 @@
 Нужна база Redis с доступом по REST (Upstash). Без неё бот работает как обычно, просто ничего не считает.
 """
 import base64
+import calendar
 import hashlib
 import hmac
 import json
@@ -114,17 +115,49 @@ def remember(key, answer, days):
         print(f"память ответов: {e.__class__.__name__}", file=sys.stderr)
 
 
+def days_since(when):
+    """Сколько дней прошло с даты вида 2026-12-24."""
+    return round((calendar.timegm(time.strptime(day(), "%Y-%m-%d")) - calendar.timegm(time.strptime(when, "%Y-%m-%d"))) / DAY)
+
+
 def save_copy(country, date, rows):
-    """Копия реестра страны на случай, если его сайт не ответит. Пишется раз в сутки."""
+    """Реестр ответил: запоминаем день и, если переданы строки, копию на случай сбоя. Не чаще раза в сутки."""
     if not database():
         return
     try:
         if run([["GET", f"sw:reg:{country}:day"]], timeout=5)[0] == day():
             return
-        packed = base64.b64encode(zlib.compress(json.dumps([day(), date, rows], ensure_ascii=False).encode(), 9)).decode()
-        run([["SET", f"sw:reg:{country}", packed], ["SET", f"sw:reg:{country}:day", day()]], timeout=20)
+        commands = [["SET", f"sw:reg:{country}:day", day()], ["DEL", f"sw:reg:{country}:down", f"sw:reg:{country}:told"]]
+        if rows:
+            packed = base64.b64encode(zlib.compress(json.dumps([day(), date, rows], ensure_ascii=False).encode(), 9)).decode()
+            commands[:0] = [["SET", f"sw:reg:{country}", packed]]
+        run(commands, timeout=20)
     except Exception as e:
         print(f"копия реестра {country}: {e.__class__.__name__}", file=sys.stderr)
+
+
+def registry_failed(country):
+    """Реестр не ответил. Возвращает, сколько дней подряд он молчит."""
+    if not database():
+        return 0
+    try:
+        return days_since(run([["SET", f"sw:reg:{country}:down", day(), "NX"], ["GET", f"sw:reg:{country}:down"]])[1])
+    except Exception as e:
+        print(f"реестр {country}: {e.__class__.__name__}", file=sys.stderr)
+        return 0
+
+
+def once(key, days):
+    """True только один раз за столько дней."""
+    try:
+        return run([["SET", key, "1", "NX", "EX", int(days * DAY)]])[0] == "OK"
+    except Exception:
+        return False
+
+
+def may_refresh():
+    """Страница обновления реестров открыта всем, поэтому работает не чаще раза в час."""
+    return database() is not None and once("sw:reg:try", 1 / 24)
 
 
 def read_copy(country):
@@ -156,5 +189,12 @@ def report(chat_id):
         return (f"{title}\nЛюдей: {count}\nСообщений: {n.get('all', 0)}\nПроверок объявлений: {checks}\n"
                 f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}\n"
                 f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}")
+    import bot
+    names = bot.registry.AUTO
+    marks = run([["MGET"] + [f"sw:reg:{c}:{end}" for c in names for end in ("day", "down")]], timeout=5)[0]
+    registries = []
+    for c, ok, down in zip(names, marks[::2], marks[1::2]):
+        dot = [".".join(reversed(d.split("-"))) if d else "" for d in (ok, down)]
+        registries.append(f"{bot.FLAGS[c]} " + (f"скачан {dot[0]}" if ok else "ещё не скачан") + (f", не отвечает с {dot[1]}" if down else ""))
     return "\n\n".join([block("ВСЕГО", total or [], people), block("СЕГОДНЯ", today or [], people_today),
-                        f"Людей за 7 дней: {people_week}", "Ваши собственные сообщения не считаются."])
+                        f"Людей за 7 дней: {people_week}", "РЕЕСТРЫ\n" + "\n".join(registries), "Ваши собственные сообщения не считаются."])

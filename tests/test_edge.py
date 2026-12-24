@@ -179,7 +179,10 @@ def photos():
         raise links.LinkError("empty")
     bot.open_link, bot.ask_model = closed, lambda *a, **k: "ОБМАНУЛИ"
     a = bot.answer_text("я отправил 500 долларов, https://site.ru/v/1", 1)[0]
-    check("ссылка не открылась: на приписку отвечаем", bot.LINK_ERRORS["empty"] in a and "банк" in a, True)
+    check("ссылка не открылась, а человека обманули: сразу помогаем", a, bot.READY["ОБМАНУЛИ"])
+    bot.ask_model = lambda *a, **k: "Спросите у работодателя."
+    a = bot.answer_text("какая там зарплата? https://site.ru/v/1", 1)[0]
+    check("ссылка не открылась: на приписку отвечаем", bot.LINK_ERRORS["empty"] in a and "Спросите" in a, True)
     for t in ("Кассир в Алматы, 250 000 тенге, магазин Magnum", "Склад дар Полша, соате 30 злотий, агентии Olden Job"):
         check(f"короткое объявление, один запрос: {t[:20]}", bot.looks_like_ad(t), True)
     for t in ("я отправил 500 долларов за визу, теперь не отвечают, что делать", "с меня просят 200 долларов за визу, работа в Польше",
