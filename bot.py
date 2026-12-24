@@ -174,6 +174,7 @@ ATTENTION = "⚠️ Обратите внимание"
 QUOTE = "В объявлении написано «{}»."
 CAREFUL = {
     "деньги": "Не переводите деньги, пока не узнаете, кому и за что они идут и вернут ли их.",
+    "вычет": "Эти деньги заберут из вашей зарплаты. Попросите записать в договоре, сколько и за что.",
     "запрет": "Обойти запрет на въезд за деньги нельзя. Проверьте свой запрет в Миграционной службе.",
     "вложения": "Не вкладывайте свои деньги, чтобы получить работу.",
     "анкеты": "Узнайте точно, что нужно делать и от чьего имени. Не давайте свои фото и документы.",
@@ -505,6 +506,8 @@ def look_up(name, countries):
 
 PROBLEM = {"stopped": "Почему по официальному реестру у вас нет права отправлять людей на работу?",
            "foreigners": "Почему в официальном реестре указано, что вы не работаете с иностранцами?"}
+UNCONFIRMED = "Агентство в реестре не подтверждено. Попросите его номер и проверьте сами."
+AGENCY_ONLY = ("NO", "PL")  # здесь реестры именно агентств: без записи в них агентство работать не может
 REPORT = {
     "found": "{flag} «{name}» есть в официальном реестре {of}",
     "not_exact": "Точного совпадения с «{name}» нет.",
@@ -532,9 +535,14 @@ def registry_problem(name, country):
     return look_up(name, [country])[0][4] if name and country in registry.AUTO else None
 
 
-def registry_report(name, countries, tajik=False, brief=False):
+def unconfirmed(name, country, ad):
+    """Объявление дало кадровое агентство, а в реестре его нет или реестр не ответил."""
+    return bool(name and country in AGENCY_ONLY and simple.is_agency(name, ad) and not look_up(name, [country])[0][1])
+
+
+def registry_report(name, countries, tajik=False, brief=False, agency=False):
     """Ответ о фирме: что нашлось, где не нашлось, какой реестр не ответил и что делать дальше.
-    brief - без совета сверить телефон: в ответе на объявление он уже есть."""
+    brief - без совета сверить телефон: в ответе на объявление он уже есть. agency - это точно агентство, а не работодатель."""
     say, names = (tj.REPORT, tj.COUNTRY_NAMES) if tajik else (REPORT, COUNTRY_OF)
     name = name.strip("«»\"'“” .")
 
@@ -560,6 +568,8 @@ def registry_report(name, countries, tajik=False, brief=False):
                       + ("\n" + say[problem] if problem else ""))
     if none and (exact or similar):
         blocks.append(one_or_many("also", none))
+    if agency and none and not down:
+        blocks.append("\n".join([say["self"], *(f"{FLAGS[c]} {registry.PAGE[c]}" for c in none)]))
     if down:
         links = "\n".join([say["self"], *(f"{FLAGS[c]} {registry.PAGE[c]}" for c in down), *([say["self_no"]] if "NO" in down else [])])
         blocks.append(one_or_many("down", down) + ("" if exact else "\n" + links))
@@ -568,7 +578,7 @@ def registry_report(name, countries, tajik=False, brief=False):
         blocks += [] if exact and brief else [say["same" if exact else "other"]]
     else:
         single = countries[0] if len(countries) == 1 else None
-        advice = [] if single and down else [say["visa"]] if single == "UK" else [say["direct"]] if single else [say["license"], say["direct"]] if none else [say["license"]]
+        advice = [] if single and (down or agency) else [say["visa"]] if single == "UK" else [say["direct"]] if single else [say["license"], say["direct"]] if none else [say["license"]]
         if not single and none and re.search("[а-яё]", name, re.I):
             advice.append(say["latin"])
         if advice:
@@ -671,12 +681,15 @@ def check_ad(ad):
     codes = answer_codes(answer, reasons)
     reasons = [r for r in reasons if not CODE.search(r)]
     one = verdict == "Нормально" and ONE in answer
+    unknown = verdict != "Подозрительно" and unconfirmed(agency, country, ad)
     if verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
     elif verdict == "Нормально" and registry_problem(agency, country):
         verdict = "Проверить"
         reasons = [PROBLEM[registry_problem(agency, country)]]
+    elif verdict == "Нормально" and unknown:
+        verdict, reasons = "Проверить", []
     elif one:
         verdict, reasons = "Проверить", []
     _found.country, _found.verdict = country, verdict
@@ -691,8 +704,10 @@ def check_ad(ad):
         blocks.append(SUBTITLES[verdict] + "\n" + "\n".join("- " + r for r in reasons[:5]))
     if ask:
         blocks.append(BEFORE + "\n" + "\n".join("- " + re.sub(r"^уточн\w+,?\s*", "", r, flags=re.I) for r in ask))
+    if unknown:
+        blocks.append(UNCONFIRMED)
     if agency and country in registry.AUTO:
-        blocks.append(registry_report(agency, [country], brief=verdict == "Нормально"))
+        blocks.append(registry_report(agency, [country], brief=verdict == "Нормально", agency=unknown))
     blocks.append((TO_DO + "\n" if verdict == "Подозрительно" else "") + (ADVICE_STOP if stop else ADVICE_NOBODY if verdict == "Нормально" and not agency else ADVICE[verdict]))
     return "\n\n".join(blocks)
 
@@ -937,10 +952,13 @@ def check_ad_tj(ad):
     reasons = [r for r in reasons if not CODE.search(r)]
     if verdict == "Проверить" and "МАОШ" not in codes and not PAY.search(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
+    unknown, alone = verdict != "Подозрительно" and unconfirmed(agency, country, ad), False  # alone - других вопросов нет
     if verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
     elif verdict == "Нормально" and registry_problem(agency, country):
         verdict, codes = "Проверить", [registry_problem(agency, country)]
+    elif verdict == "Нормально" and unknown:
+        verdict, alone = "Проверить", True
     elif verdict == "Нормально" and ONE in answer:
         verdict = "Проверить"
         codes = None
@@ -953,13 +971,15 @@ def check_ad_tj(ad):
     blocks = [tj.TITLES[verdict]]
     if codes is None:
         blocks.append(tj.ONE_NOTE)
-    elif verdict != "Нормально":
+    elif verdict != "Нормально" and not alone:
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
             "- " + (tj.PROBLEM.get(c) or tj.SIGNS[c][1]) for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
         if reasons and (not codes or (verdict == "Подозрительно" and set(codes) <= tj.QUESTIONS)):  # готового текста нет: лучше объяснить по-русски, чем не объяснить
             blocks.append(tj.IN_RUSSIAN + "\n" + "\n".join("- " + r for r in reasons[:3]))
+    if unknown:
+        blocks.append(tj.UNCONFIRMED)
     if agency and country in registry.AUTO:
-        blocks.append(registry_report(agency, [country], tajik=True, brief=verdict == "Нормально"))
+        blocks.append(registry_report(agency, [country], tajik=True, brief=verdict == "Нормально", agency=unknown))
     blocks.append((tj.TO_DO + "\n" if verdict == "Подозрительно" else "") + (tj.ADVICE_STOP if stop else tj.ADVICE_NOBODY if verdict == "Нормально" and not agency else tj.ADVICE[verdict]))
     return "\n\n".join(blocks)
 

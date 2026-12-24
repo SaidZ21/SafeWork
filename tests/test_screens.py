@@ -211,7 +211,7 @@ def agencies():
     for lang, country, agency in itertools.product(("ru", "tj"), ("NO", "PL"), ("Bad Crew", "Wait Crew", "Odd Crew", "Stop Job", "Local Job", "Nord Crew", "Olden Job")):
         bot.judge = lambda ad, a=agency, c=country: f"1 | С | Нормально | понятно\nАГЕНТСТВО | {a} | {c}"
         text = say(f"{lang} {country} {agency}", text=AD[lang])["text"]
-        banned = (country, agency) in (("NO", "Bad Crew"), ("NO", "Wait Crew"), ("NO", "Odd Crew"), ("PL", "Stop Job"), ("PL", "Local Job"))
+        banned = (country, agency) not in (("NO", "Nord Crew"), ("PL", "Olden Job"))  # остальным нельзя работать, или в этой стране их нет в реестре
         check(f"{lang} {country} {agency}: с запретом на работу зелёного нет", text.startswith("🟡" if banned else "🟢"), text)
         check(f"{lang} {country} {agency}: совет не повторяется", text.count("сайт") <= (2 if "нест" in text or "нет в" in text else 1) or banned, text)
     bot.judge = JUDGE
@@ -293,12 +293,14 @@ ABOUT_OTHERS = (  # статья и реклама: никто не пишет, 
     "Смена 11 часов, опыт от года, спецодежда бесплатно. Звоните, расскажем подробнее, поможем с патентом и билетами до места.",
 )
 NORMAL = (  # обычные условия: на них нельзя показывать как на опасные
+    "Зарплата 2000 евро до вычета налогов", "Без вычетов из зарплаты", "Ничего не удерживаем из зарплаты", "Удерживается налог 13% с зарплаты",
     "Работодатель оплатит 400 евро за визу", "Компания возмещает 400 евро за визу", "Визу за 400 евро оплачивает фирма", "Виза 100 евро за счёт компании", "Мы оплачиваем визу и билет, до 500 евро",
     "Работа в Лаосе, учитель английского языка в школе, 1500 долларов", "Повар в отель, Камбоджа, 1200 долларов", "Предоплата 50% от зарплаты 15 числа", "Аванс 200 евро через неделю",
     "Без предоплаты", "Предоплата не нужна", "Оформление бесплатно, 2500 евро", "Рабочая виза, зарплата 2500 евро", "Медосмотр 120 злотых", "Оплата за коммунальные услуги 15 злотых в день", "Стоимость услуг ЖКХ 200 злотых",
     "Продавец, работа с наличными", "Требуются уборщицы от 1500 евро", "Требуется курьер на велосипеде, 80 000 руб", "Своих сотрудников ценим", "Документы и паспорт не удерживаем", "Не задерживаем зарплату", "Паспорт остаётся у вас",
     "Корфармо барои виза 400 евро медиҳад", "Помощник бьюти-мастера, 60 000 руб", "Бесплатное трудоустройство", "Мы не работаем по полной предоплате")
-CAREFUL = (("Предоплата за жильё 150 евро", "деньги"), ("виза 400 евро предоплата", "деньги"), ("Стоимость услуг 300 евро", "деньги"), ("Виза и документы под ключ 500 евро", "деньги"), ("Трудоустройство платное", "деньги"),
+CAREFUL = (("За оформление 300 евро с первой зарплаты", "вычет"), ("Проживание 250 злотых вычитается из зарплаты", "вычет"), ("Виза в счёт зарплаты", "вычет"), ("Барои виза 300 евро аз маоши аввал мегиранд", "вычет"),
+           ("Предоплата за жильё 150 евро", "деньги"), ("виза 400 евро предоплата", "деньги"), ("Стоимость услуг 300 евро", "деньги"), ("Виза и документы под ключ 500 евро", "деньги"), ("Трудоустройство платное", "деньги"),
            ("Барои ҳуҷҷат 500 евро", "деньги"), ("Регистрационный взнос до собеседования", "деньги"), ("Забирать конверты у людей", "курьер"), ("Оформить карту на себя", "курьер"), ("Контракт, списание долгов", "армия"),
            ("Оператор чата в Камбодже", "центры"), ("Ставить лайки, 100 долларов в день", "задания"), ("Поможем после депортации, снимем запрет на въезд", "запрет"))
 
@@ -366,6 +368,28 @@ def no_models():
     bot.open_link = lambda link: ("hh.ru", AD["ru"])
     check("без моделей: ссылка", say("без моделей: ссылка", text="https://hh.ru/vacancy/1")["text"].endswith(bot.NOT_CHECKED + " " + bot.URGENT))
     bot.ask_model, bot.open_link = ASK, OPEN
+
+
+def confirmed():
+    """Кадровое агентство без записи в реестре зелёным не бывает. Завода это не касается: в реестре агентств его и не должно быть."""
+    texts = {"ru": ("Кадровое агентство набирает людей на склад, 2500 евро в месяц, жильё, договор.", "Рыбзавод, прямой работодатель, без агентств. 2500 евро в месяц, жильё, договор."),
+             "tj": ("Агентии кадрӣ барои анбор коргар мегирад. Моҳе 2500 евро, хобгоҳ ҳаст, шартнома.", "Ба заводи моҳӣ коргар лозим аст. Моҳе 2500 евро, хобгоҳ ҳаст, шартнома.")}
+    known = {"PL": "Olden Job", "NO": "Nord Crew"}
+    for lang, country, verdict, down, found in itertools.product(texts, known, bot.TITLES, (False, True), (False, True)):
+        registers(**({country: None} if down else {}))
+        name = known[country] if found else "Nobody"
+        bot.judge = lambda ad: f"1 | Склад | {verdict} | зарплата указана\nАГЕНТСТВО | {name} | {country}\nКОДЫ | МАОШ"
+        note, page = (tj if lang == "tj" else bot).UNCONFIRMED, bot.registry.PAGE[country]
+        unknown = verdict != "Подозрительно" and (down or not found)
+        title = f"{lang} {country} {verdict}, реестр {'молчит' if down else 'отвечает'}, {name}"
+        text = say(title + ", агентство", text=texts[lang][0])["text"]
+        check(title + ": предупреждение", (text.count(note) == 1) == unknown and (page in text or not unknown), text)
+        check(title + ": зелёного нет", not (unknown and "🟢" in text) and (unknown or verdict != "Нормально" or text.startswith("🟢")), text)
+        if not found:  # по названию Olden Job и Nord Crew видно, что это агентства
+            text = say(title + ", завод", text=texts[lang][1])["text"]
+            check(title + ": завода не касается", note not in text and (verdict != "Нормально" or text.startswith("🟢")), text)
+    registers()
+    bot.judge = JUDGE
 
 
 def over_limit():
@@ -483,7 +507,7 @@ def main():
     bot.stats.count = bot.stats.vote = lambda *a, **k: None
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, over_limit, models, meaning):
+        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, confirmed, over_limit, models, meaning):
             part()
     finally:
         sys.stderr = log

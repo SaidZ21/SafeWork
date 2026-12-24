@@ -18,6 +18,11 @@ SIGNS = [
         rf"{PAPERS}[^.,;\n]{{0,15}}(?:под ключ|стоит|стоимость|обойд[её]тся)[^.\n]{{0,15}}{MONEY}",
         rf"(?:за|барои)\s+(?:\w+\s+)?{PAPERS}[^.,;\n]{{0,12}}{MONEY}", rf"{MONEY}[ \t]*(?:за|барои|на)\s+(?:\w+\s+)?{PAPERS}",
         rf"(?:просят\b|требуют\b|мепурсанд|нужно\s+(?:за|о)платить|переведите|внесите|пардохт\w*)[^.\n]{{0,30}}{MONEY}"))),
+    ("вычет", "|".join((
+        r"(?:удерж|вычит|высчит|вычт)\w*[^.\n]{0,40}(?:зарплат|\bзп\b)\w*", rf"(?:удерж|вычит|высчит|вычт)\w*\s+(?:\w+\s+){{0,3}}{MONEY}",
+        r"\b(?:с|из)\s+(?:\w+\s+)?(?:зарплат\w+|зп)\s+(?:\w+\s+){0,3}(?:удерж|вычит|высчит|вычт)\w*", r"\bв\s+сч[её]т\s+(?:\w+\s+)?(?:зарплат\w*|зп\b)",
+        rf"{MONEY}[^.\n]{{0,30}}\b(?:с|из)\s+(?:перв\w+\s+|ваш\w+\s+)(?:зарплат\w+|зп\b)", rf"\b(?:с|из)\s+перв\w+\s+(?:зарплат\w+|зп)\s+(?:\w+\s+){{0,2}}{MONEY}",
+        rf"\bаз\s+маош\w*[^.\n]{{0,25}}(?:{MONEY}|мегир\w*|ниго[ҳх])", rf"{MONEY}[^.\n]{{0,25}}\bаз\s+маош\w*"))),
     ("запрет", r"(?:после|снимем|снятие|решим|обойд[её]м)\s+(?:\w+\s+)?(?:депортаци\w+|запрет\w*\s+на\s+въезд)|(?:пройти|перейти|провед[её]м|через)\s+границ\w+\s+без"),
     ("вложения", r"со\s+своими\s+средствами|на\s+личны\w+\s+средств\w*|(?:свои|личны[ехм]+|собственны[ехм]+)\s+(?:средств\w*|вложени\w*)\s+от\s+\d|вложени\w*\s+от\s+\d"),
     ("анкеты", r"дейтинг\w*|вебкам\w*|webcam|onlyfans|эскорт\w*|хостес[^.\n]{0,60}(?:консумаци|вип|vip)|оператор\w*\s+(?:18\+|чата?\s+18)|фарм\w*\s+аккаунт\w*|farm\s+аккаунт\w*|\badult\b"),
@@ -36,12 +41,27 @@ THEY_PAY = re.compile(r"(?:работодател|компани|фирм|зав
                       r"|за\s+(?:наш\s+)?сч[её]т\s*(?:работодател|компани|фирм)?|компенсаци|возмещени|аз\s+ҳисоби\s+(?:корфармо|ширкат)|зарплат|\bаванс|\bзп\b|маош", re.I)
 
 
+TAX = re.compile(r"налог|ндфл|нетто|брутто|\d\s*%|андоз", re.I)  # «до вычета налогов» - обычное дело
+# кадровое агентство, а не сам работодатель: по названию или по словам объявления
+AGENCY_NAME = re.compile(r"агентств|агентии|кадр|рекрут|аутсорс|аутстафф|bemanning|vikar|staffing|recruit|agencj|agency|outsourc|manpower|personnel|\bcrew\b|\bjobs?\b|\bhr\b", re.I)
+AGENCY_TEXT = re.compile(r"(?:кадров|рекрутингов)\w+\s+(?:агентств|компани|служб)\w*|(?<!без )(?<!не )\bагентств\w*|\bагентии\s+кадр\w*|\bаутсорсинг\w*|bemanningsforetak|agencja\s+pracy", re.I)
+DIRECT = re.compile(r"прям\w+\s+работодател|без\s+(?:\w+\s+)?(?:посредник|агентств)|мы\s+не\s+агентств|бе\s+миёнарав", re.I)
+
+
+def is_agency(name, ad):
+    """Объявление дало кадровое агентство. Завод или отель в реестре агентств быть не обязаны, поэтому их это не касается."""
+    return bool(AGENCY_NAME.search(name or "") or (AGENCY_TEXT.search(ad) and not DIRECT.search(ad)))
+
+
 def clause(text, start, end):
     """Фраза объявления вокруг найденного места: её увидит человек."""
     left = max(text.rfind(x, 0, start) + len(x) for x in (". ", "! ", "? ", "\n", ";", ", ") if x in text[:start]) if re.search(r"[.!?,] |[\n;]", text[:start]) else 0
     stop = re.search(r"[.!?,](?=\s|$)|[\n;]", text[end:])
     part = re.sub(r"^\W+|[^\w)€$₽%]+$", "", " ".join(text[left:end + stop.start() if stop else len(text)].split()))
-    return part if len(part) <= 90 else part[:90].rsplit(" ", 1)[0] + "…"
+    if len(part) <= 90:
+        return part
+    seen = len(" ".join(text[left:end].split()))  # найденное место должно остаться видно
+    return part[:90].rsplit(" ", 1)[0] + "…" if seen <= 90 else "…" + part[max(0, seen - 85):seen + 5].split(" ", 1)[-1]
 
 
 def signs(text):
@@ -51,7 +71,7 @@ def signs(text):
         for m in words.finditer(text):
             part = clause(text, m.start(), m.end())
             if NOT_BEFORE.search(text[max(0, m.start() - 30):m.start()]) or NOT_AFTER.search(text[m.end():m.end() + 30]) or \
-                    (code == "деньги" and THEY_PAY.search(part)):
+                    (code == "деньги" and THEY_PAY.search(part)) or (code == "вычет" and TAX.search(part)):
                 continue
             found.append((code, part))
             break
