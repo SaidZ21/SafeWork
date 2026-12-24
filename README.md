@@ -16,11 +16,7 @@
 
 <p align="center"><strong>Как это работает, за 47 секунд</strong><br>Звук в плеере включается вручную</p>
 
-<table align="center"><tr><td>
-
-https://github.com/user-attachments/assets/6f850cef-1a78-4728-a740-49f81ae7373e
-
-</td></tr></table>
+https://github.com/user-attachments/assets/599c8af3-c2ca-4dcc-9c7b-5ef88ce43445
 
 ## Как проверить вакансию
 
