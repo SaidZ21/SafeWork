@@ -117,4 +117,6 @@ def main():
 
 if __name__ == "__main__":
     bot.load_env()
+    if not bot.models():
+        sys.exit("Нужен ключ языковой модели: заполните .env. Тесты без ключей: test_edge.py, test_links.py, test_screens.py, test_stats.py")
     main()
