@@ -11,11 +11,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="first,second")
 import bot  # noqa: E402
 import links  # noqa: E402
 import simple  # noqa: E402
 import texts_tj as tj  # noqa: E402
+from phrases import PHRASES  # noqa: E402
 
 bad, count = [], 0
 ASK, JUDGE, OPEN, READ = bot.ask_model, bot.judge, bot.open_link, bot.read_photo
@@ -277,6 +279,10 @@ STORIES = {
            {"БЕДА": ("корфармо паспортамро гирифт", "маро намегузорад, ки равам"), "ЗАРПЛАТА": ("маошамро намедиҳанд",),
             "ОБМАНУЛИ": ("ман 300 доллар фиристодам",), "ПАСПОРТ": ("паспортамро фиристодам",)}),
 }
+LANDS = {"Работа в Лаосе. Учитель английского языка в школе": None, "Омӯзгори забони англисӣ": None, "нужен корейский язык": None, "забони кореягӣ лозим": None,
+         "Звонить Герман Петрович": None, "забони олмонӣ": None, "выполнять указания мастера": None, "Норвежский язык не нужен": None,
+         "ферма в Англии": "UK", "Ба Англия": "UK", "Сезонка в Великобритании": "UK", "завод в Корее": "KR", "Ба Кореяи Ҷанубӣ": "KR", "Казань, пекарь": "RU", "работа в Германии": "DE",
+         "Ба Олмон": "DE", "рыбзавод, Норвегия": "NO", "Дар Норвежа": "NO", "склад в Польше": "PL", "Ба Полша": "PL", "отель, Дубай": "AE"}
 NOT_YET = {"мы ещё не заплатили, просят 500 долларов": "ПУЛ", "я не заплатил им, что делать": None, "я ещё не отправил деньги": None, "фирмы заплатили за билет": None,
            "я не отправил им паспорт": None, "я пока не перевёл 300 долларов": None, "мы уже заплатили агентству": "ОБМАНУЛИ", "я вчера перевёл им 300 долларов": "ОБМАНУЛИ",
            "я отправил им паспорт": "ПАСПОРТ", "хозяин нам не заплатил": "ЗАРПЛАТА"}
@@ -303,6 +309,12 @@ def lengths():
         raise bot.LimitError("Языковая модель: ошибка 429")
     for alive in (True, False):
         bot.ask_model = (lambda *a, **k: "Здравствуйте, чем помочь?") if alive else dead
+        for kind, lines in PHRASES.items():
+            for text in lines.split("\n"):
+                check(f"фраза {kind}: {text}", bot.in_trouble(text) == kind, simple.trouble(text))
+        check("выкуп - это не долг по зарплате", simple.refine("БЕДА", "требуют деньги за мою свободу") == "БЕДА" and simple.refine("БЕДА", "не платят деньги") == "ЗАРПЛАТА")
+        for text, code in LANDS.items():
+            check(f"страна: {text}", simple.country(text) == code, simple.country(text))
         for text, kind in NOT_YET.items():
             check(f"ещё не случилось: {text}", simple.trouble(text) == kind, simple.trouble(text))
         for text in ABOUT_OTHERS:
@@ -352,8 +364,31 @@ def no_models():
         check(f"без моделей: {text}", want in p["text"], p["text"])
         check(f"без моделей, оценки нет: {text}", not re.search("[🟢🟡🔴]", p["text"]) and "Помогло" not in str(p["reply_markup"]))
     bot.open_link = lambda link: ("hh.ru", AD["ru"])
-    check("без моделей: ссылка", say("без моделей: ссылка", text="https://hh.ru/vacancy/1")["text"].endswith(bot.NOT_CHECKED))
+    check("без моделей: ссылка", say("без моделей: ссылка", text="https://hh.ru/vacancy/1")["text"].endswith(bot.NOT_CHECKED + " " + bot.URGENT))
     bot.ask_model, bot.open_link = ASK, OPEN
+
+
+def over_limit():
+    """Человек исчерпал сообщения за час. Просьба о помощи всё равно проходит, остальное ждёт."""
+    was, bot.ask_model = bot.ask_model, None  # модель здесь спрашивать нельзя
+    registers()
+    for lang, help_, other, want, wait in (
+            ("ru", "Работодатель забрал паспорт и не выпускает меня", "какая работа есть в Корее?", bot.READY["БЕДА"], bot.TOO_MANY),
+            ("tj", "корфармо паспортамро гирифт", "Дар Корея чӣ кор ҳаст?", tj.ANSWERS["БАЛО"][1], tj.TOO_MANY)):
+        chat = next(_chat)
+        bot._lang[chat] = lang
+        while bot.allowed(chat):
+            pass
+        link = " https://hh.ru/vacancy/1"
+        photo = [{"file_id": "x", "file_size": 10}]
+        check(f"{lang} лимит: обычный вопрос ждёт", say(f"{lang} лимит, вопрос", chat, text=other)["text"] == wait)
+        check(f"{lang} лимит: фото ждёт", say(f"{lang} лимит, фото", chat, photo=photo)["text"] == wait)
+        for name, message in (("текст", {"text": help_}), ("со ссылкой", {"text": help_ + link}), ("подпись к фото", {"photo": photo, "caption": help_})):
+            text = say(f"{lang} лимит, беда {name}", chat, **message)["text"]
+            check(f"{lang} лимит: беда проходит, {name}", text == want, text)
+    bot.open_link = None  # короткая беда со ссылкой: страницу открывать не нужно
+    check("беда в одно слово со ссылкой", say("беда и ссылка", text="Угрожают https://hh.ru/vacancy/1")["text"] == bot.READY["БЕДА"])
+    bot.ask_model, bot.open_link = was, OPEN
 
 
 GOOD = "1 | Склад | Подозрительно | просят деньги\nАГЕНТСТВО | нет | PL\nКОДЫ | ПУЛ"
@@ -448,7 +483,7 @@ def main():
     bot.stats.count = bot.stats.vote = lambda *a, **k: None
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, models, meaning):
+        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, over_limit, models, meaning):
             part()
     finally:
         sys.stderr = log

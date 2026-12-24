@@ -190,9 +190,11 @@ NOT_CHECKED = """Сейчас я не смог проверить объявле
 - понятно ли, что делать и сколько платят
 
 До проверки не платите и не отправляйте паспорт."""
+URGENT = "Если случилась беда, звоните на горячую линию Миграционной службы Таджикистана +992 900 800 800 или напишите мне прямо, например «забрали паспорт», и я отвечу сразу."
+TOO_MANY = "Слишком много сообщений подряд. Попробуйте через час. " + URGENT
 OFFLINE = """Сейчас я отвечаю только на простые вопросы. Напишите ещё раз через час или два.
 
-Поиск агентства и правила стран работают, кнопки внизу. Если нужна срочная помощь, напишите прямо, например «забрали паспорт», и я отвечу сразу."""
+Поиск агентства и правила стран работают, кнопки внизу. """ + URGENT
 
 CHAT_TJ = """Прочитай сообщение человека, который ищет работу за рубежом. Оно может быть на таджикском (иногда без букв ғ, ӣ, қ, ӯ, ҳ, ҷ) или на русском. Ответь ровно одной строкой, одним из вариантов, без пояснений:
 
@@ -733,7 +735,7 @@ def own_words(text):
 def answer_text(text, chat_id, tajik=False):
     """Ответ на сообщение и текст, который нужно запомнить для разговора."""
     link = links.find_link(text)
-    if not link or in_trouble(own_words(text)):  # о беде могли написать рядом со ссылкой
+    if not link or urgent(text):  # о беде могли написать рядом со ссылкой
         return (talk_tj if tajik else talk)(text, chat_id), text
     try:
         host, page = open_link(link)
@@ -830,8 +832,10 @@ def read_photo(photo):
 
 def reply_to_photo(photo, caption, chat_id):
     tajik = speaks_tajik(caption, chat_id)
+    if in_trouble(caption):  # помощь важнее картинки и лимита
+        return (talk_tj if tajik else talk)(caption, chat_id), MAIN_TJ if tajik else MAIN
     if not allowed(chat_id):
-        return (tj.TOO_MANY, MAIN_TJ) if tajik else ("Слишком много сообщений подряд. Попробуйте через час.", MAIN)
+        return (tj.TOO_MANY, MAIN_TJ) if tajik else (TOO_MANY, MAIN)
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     try:
         text = read_photo(photo)
@@ -1027,7 +1031,7 @@ def menu_tj(text, chat_id, question):
     code = CODE_BY_NAME_TJ.get(text.lower()) or (rest.upper() if command == "/country" else None)
     if code in tj.INFO:
         return tj.INFO[code], COUNTRIES_TJ
-    if not allowed(chat_id):
+    if not (urgent(text) or allowed(chat_id)):
         return tj.TOO_MANY, MAIN_TJ
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     if command == "/agency" or (question == tj.ASK_AGENCY and len(text) <= 80 and not links.find_link(text)):
@@ -1121,6 +1125,11 @@ def in_trouble(text):
     return kind if kind in READY else None
 
 
+def urgent(text):
+    """Человеку нужна помощь. Ответ готовый и моделей не тратит, поэтому лимит сообщений на него не действует."""
+    return in_trouble(links.note(text)) is not None
+
+
 def talk(text, chat_id):
     """Обычный разговор. Модель сама решает: это объявление, вопрос об агентстве или беседа."""
     if in_trouble(text):
@@ -1168,7 +1177,7 @@ def check_by_words(ad, tajik):
     texts = tj if tajik else sys.modules[__name__]
     found = simple.signs(ad)
     if not found:
-        return texts.NOT_CHECKED
+        return texts.NOT_CHECKED + " " + texts.URGENT
     _found.country = simple.country(ad)
     notes = [texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", "")) + " " + texts.CAREFUL[code] for code, part in found[:3]]
     return "\n\n".join([texts.ATTENTION + "\n" + notes[0], *notes[1:], texts.BY_WORDS])
@@ -1204,8 +1213,8 @@ def reply_to(text, chat_id, question=""):
         return COUNTRY_INFO[code], COUNTRIES
     if text == BTN_AGENCY or (command == "/agency" and not rest):
         return ASK_AGENCY, {"force_reply": True, "input_field_placeholder": "Название агентства"}
-    if not allowed(chat_id):
-        return "Слишком много сообщений подряд. Попробуйте через час.", MAIN
+    if not (urgent(text) or allowed(chat_id)):
+        return TOO_MANY, MAIN
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     if command == "/agency":
         answer = find_agency(rest)
