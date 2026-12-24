@@ -6,7 +6,7 @@
 
 <p>Telegram-бот для соискателей из Таджикистана<br>Русский · Тоҷикӣ</p>
 
-<a href="https://t.me/SafeWorkTJ_bot"><img src="https://img.shields.io/badge/Открыть_в_Telegram-007D85?style=for-the-badge&logo=telegram&logoColor=white" alt="Открыть SafeWork в Telegram"></a>
+<a href="https://t.me/SafeWorkTJ_bot"><img src="https://img.shields.io/badge/Открыть_в_Telegram-1552F0?style=for-the-badge&logo=telegram&logoColor=white" alt="Открыть SafeWork в Telegram"></a>
 
 [Примеры](#примеры) · [Реестры](#реестры) · [Результаты](#результаты) · [Запуск](#запуск) · [Файлы проекта](#файлы-проекта)
 
