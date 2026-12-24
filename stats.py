@@ -1,4 +1,5 @@
-"""Анонимный счётчик: сколько людей пользуется ботом и какие ответы они получают. Здесь же память готовых оценок.
+"""Анонимный счётчик: сколько людей пользуется ботом и какие ответы они получают. Здесь же память готовых оценок
+и копии открытых реестров.
 
 Не сохраняются тексты, имена и номера чатов. Люди считаются через HyperLogLog в Redis: база хранит
 только отпечаток для подсчёта уникальных посетителей, восстановить из него людей нельзя. Поэтому число
@@ -6,12 +7,15 @@
 
 Нужна база Redis с доступом по REST (Upstash). Без неё бот работает как обычно, просто ничего не считает.
 """
+import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import sys
 import time
+import zlib
 
 DAY = 24 * 3600
 KEEP = 90 * DAY           # подневная статистика удаляется через 90 дней
@@ -108,6 +112,31 @@ def remember(key, answer, days):
         run([["SET", "sw:ad:" + key, answer, "EX", days * DAY]], timeout=3)
     except Exception as e:
         print(f"память ответов: {e.__class__.__name__}", file=sys.stderr)
+
+
+def save_copy(country, date, rows):
+    """Копия реестра страны на случай, если его сайт не ответит. Пишется раз в сутки."""
+    if not database():
+        return
+    try:
+        if run([["GET", f"sw:reg:{country}:day"]], timeout=5)[0] == day():
+            return
+        packed = base64.b64encode(zlib.compress(json.dumps([day(), date, rows], ensure_ascii=False).encode(), 9)).decode()
+        run([["SET", f"sw:reg:{country}", packed], ["SET", f"sw:reg:{country}:day", day()]], timeout=20)
+    except Exception as e:
+        print(f"копия реестра {country}: {e.__class__.__name__}", file=sys.stderr)
+
+
+def read_copy(country):
+    """(день загрузки, дата данных, строки) или None."""
+    if not database():
+        return None
+    try:
+        packed = run([["GET", f"sw:reg:{country}"]], timeout=20)[0]
+        return tuple(json.loads(zlib.decompress(base64.b64decode(packed)))) if packed else None
+    except Exception as e:
+        print(f"копия реестра {country}: {e.__class__.__name__}", file=sys.stderr)
+        return None
 
 
 def report(chat_id):

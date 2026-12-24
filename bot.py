@@ -36,7 +36,6 @@ import texts_tj as tj
 
 # справки по странам: в Telegram строки переносятся сами
 COUNTRY_INFO = {c: re.sub(r"\n  +", " ", t) for c, t in registry.INFO.items()}
-NOTE = re.sub(r"\n  +", " ", registry.NOTE)
 
 HERE = Path(__file__).resolve().parent
 LONG_AD = 350               # такой длинный текст сразу проверяется как объявление
@@ -80,6 +79,7 @@ ADVICE = {
     "Проверить": "Пока не получите ответы, не отправляйте деньги и документы.",
     "Нормально": "Перед откликом позвоните в компанию по номеру с её официального сайта. Я вижу только объявление, а не саму компанию.",
 }
+ADVICE_NOBODY = "Кто нанимает, не сказано. Узнайте это и попросите договор до выезда. Я вижу только само объявление."
 ADVICE_STOP = "Лучше не откликайтесь на это предложение. Не отправляйте паспорт, карту и деньги."
 STOP = {"КУРЕР", "АРТИШ", "МАРКАЗ", "СУПОРИШ", "АНКЕТА", "МАБЛАҒ", "САРҲАД"}  # на такие предложения лучше не отвечать
 # надписи короткие: длинные на телефоне обрезаются
@@ -144,7 +144,43 @@ READY = {  # здесь ошибка модели может навредить,
 - Подайте заявление в милицию.
 - Если отправляли данные карты, заблокируйте её. Если отправляли паспорт, скажите об этом в заявлении.
 - Посоветоваться можно на горячей линии Миграционной службы Таджикистана {HOTLINE}.""",
+    "ЗАРПЛАТА": f"""Соберите доказательства и жалуйтесь, лучше до отъезда.
+- Сохраните договор, переписку, фото с работы и графики. Запишите, за какие дни и сколько вам должны.
+- Напишите хозяину в мессенджере, какую сумму и к какому числу вы ждёте. Его ответ тоже пригодится.
+- В России жалобу принимает трудовая инспекция на сайте https://онлайнинспекция.рф
+- В другой стране обратитесь в посольство Таджикистана.
+- Посоветоваться можно на горячей линии Миграционной службы Таджикистана {HOTLINE}.
+
+Если у вас забрали паспорт или вас не отпускают, напишите мне об этом.""",
+    "ПАСПОРТ": f"""Больше ничего им не шлите, особенно код из SMS и селфи с паспортом.
+- Сохраните переписку, номер и ссылку на объявление. Чат не удаляйте.
+- Узнайте в своём банке и у мобильного оператора, не оформили ли на вас кредит, счёт или SIM-карту.
+- Если что-то оформили или вам угрожают, подайте заявление в милицию.
+- Если отправили ещё и деньги или данные карты, сразу звоните в банк.
+- Посоветоваться можно на горячей линии Миграционной службы Таджикистана {HOTLINE}.""",
 }
+MONEY = """Это тревожный знак. Не платите вперёд и никому не отдавайте паспорт.
+
+Сначала спросите номер лицензии агентства и проверьте его в Министерстве труда, +992 37 250 32-32."""
+# короткие ответы, для которых модель не нужна
+SMALL_TALK = {
+    "ПРИВЕТ": "Здравствуйте! Пришлите объявление, ссылку на него или фото, и я скажу, что в нём настораживает. Можно и просто задать вопрос.",
+    "СПАСИБО": "Пожалуйста! Появится новая вакансия, присылайте.",
+    "ХОРОШО": "Хорошо! Появится новая вакансия, присылайте.",
+}
+# ни одна модель не отвечает
+BY_WORDS = "Подробная проверка сейчас недоступна, но это видно уже по словам объявления."
+NOT_CHECKED = """Сейчас я не смог проверить объявление, программа перегружена. Пришлите его ещё раз через час или два.
+
+Пока посмотрите сами
+- не просят ли деньги за визу или документы
+- названа ли компания
+- понятно ли, что делать и сколько платят
+
+До проверки не платите и не отправляйте паспорт."""
+OFFLINE = """Сейчас я отвечаю только на простые вопросы. Напишите ещё раз через час или два.
+
+Поиск агентства и правила стран работают, кнопки внизу. Если нужна срочная помощь, напишите прямо, например «забрали паспорт», и я отвечу сразу."""
 
 CHAT_TJ = """Прочитай сообщение человека, который ищет работу за рубежом. Оно может быть на таджикском (иногда без букв ғ, ӣ, қ, ӯ, ҳ, ҷ) или на русском. Ответь ровно одной строкой, одним из вариантов, без пояснений:
 
@@ -383,33 +419,115 @@ def parse_answer(answer):
     return verdict, reasons, agency, country
 
 
-_loaded_at = time.time()
-DOWN = "{}: реестр сейчас недоступен, проверить не удалось."
-_failed = {}  # какой реестр и когда не ответил
+COPY = ("NO", "PL")  # эти сайты бывают недоступны, поэтому бот хранит их копии; британский реестр большой и отвечает всегда
+_rows = {}  # страна -> (до какого времени верить, дата, строки, это старая копия)
 _registry_lock = threading.Lock()
 
 
-def look_up(name, countries, separate=False):
-    """Ищет название в реестрах. Реестр недоступен - так и пишем, это не «не найдено»."""
-    global _loaded_at
+def registry_rows(country):
+    """(дата, строки, старая ли это копия). Строки None - реестр не отвечает и копии нет."""
+    until, date, rows, old = _rows.get(country, (0, "", None, False))
+    if time.time() < until:
+        return date, rows, old
+    copy = stats.read_copy(country) if country in COPY else None
+    if copy and copy[0] == stats.day():
+        _rows[country] = (time.time() + REGISTRY_TTL, copy[1], copy[2], False)
+        return _rows[country][1:]
+    try:
+        registry.LOAD[country].cache_clear()
+        date, rows = registry.LOAD[country]()
+        _rows[country] = (time.time() + REGISTRY_TTL, date, rows, False)
+        if country in COPY:
+            stats.save_copy(country, date, rows)
+    except Exception as e:
+        print(f"реестр {country}: {e.__class__.__name__}", file=sys.stderr)
+        if copy:
+            date, rows = copy[1], copy[2]
+        _rows[country] = (time.time() + 600, date, rows, rows is not None)  # десять минут не заставляем людей ждать
+    return _rows[country][1:]
+
+
+def look_up(name, countries):
+    """[(страна, точно ли совпало, строки для ответа, дата старой копии, можно ли агентству работать)].
+    Строки None - реестр не отвечает, это не то же самое, что «не найдено»."""
     out = []
     with _registry_lock:
-        if time.time() - _loaded_at > REGISTRY_TTL:
-            for load in (registry.load_norway, registry.load_poland, registry.load_uk):
-                load.cache_clear()
-            _loaded_at = time.time()
         for c in countries:
-            if time.time() - _failed.get(c, 0) < 600:  # недавно не ответил: не заставляем человека ждать
-                out.append(DOWN.format(COUNTRY_NAMES[c]))
+            date, rows, old = registry_rows(c)
+            if rows is None:
+                out.append((c, False, None, "", True))
                 continue
-            try:
-                head, lines = registry.AUTO[c](name)
-                out.append(head + ":\n" + "\n".join("- " + x for x in lines[:3]))
-            except Exception as e:
-                print(f"реестр {c}: {e.__class__.__name__}", file=sys.stderr)
-                _failed[c] = time.time()
-                out.append(DOWN.format(COUNTRY_NAMES[c]))
-    return out if separate else "\n".join(out)
+            exact, similar = registry.search(latin(name), rows)
+            found = exact or similar[:2]
+            out.append((c, bool(exact), found, date if old else "", not exact or any(registry.allowed(c, x) for x in exact)))
+    return out
+
+
+REPORT = {
+    "found": "{flag} «{name}» есть в официальном реестре {of}",
+    "not_exact": "Точного совпадения с «{name}» нет.",
+    "similar": "{flag} В реестре {of} есть похожие названия",
+    "none1": "«{name}» нет в официальном реестре {of}.", "none": "«{name}» нет в реестрах {of}.",
+    "also1": "В реестре {of} такого названия нет.", "also": "В реестрах {of} такого названия нет.",
+    "down1": "Реестр {of} сейчас не отвечает, проверить «{name}» там не удалось.", "down": "Реестры {of} сейчас не отвечают, проверить «{name}» там не удалось.",
+    "old": "Реестр {of} сейчас не отвечает, я искал по копии от {date}.",
+    "stopped": "Это агентство сейчас не имеет права работать.",
+    "same": "Объявление мог разместить кто-то другой. Сверьте телефон и почту с официальным сайтом компании.",
+    "other": "Это могут быть другие компании, сверьте город и сайт.",
+    "license": "Если агентство из Таджикистана, проверьте лицензию в Минтруде, +992 37 250 32-32.",
+    "direct": "Если это сам работодатель, например завод или отель, в реестре агентств его может и не быть.",
+    "visa": "Без записи там работодатель не может оформить рабочую визу.",
+    "latin": "Если знаете название латиницей, пришлите его, так поиск точнее.",
+    "and": " и ",
+}
+
+
+def stopped(name, country):
+    """Агентство есть в реестре, но работать ему сейчас нельзя."""
+    return country in registry.AUTO and not look_up(name, [country])[0][4]
+
+
+def registry_report(name, countries, tajik=False, brief=False):
+    """Ответ о фирме: что нашлось, где не нашлось, какой реестр не ответил и что делать дальше.
+    brief - без совета сверить телефон: в ответе на объявление он уже есть."""
+    say, names = (tj.REPORT, tj.COUNTRY_NAMES) if tajik else (REPORT, COUNTRY_OF)
+    name = name.strip("«»\"'“” .")
+
+    def of(codes):
+        words = [names[c] for c in codes]
+        return ", ".join(words[:-1]) + say["and"] + words[-1] if len(words) > 1 else words[0]
+
+    def one_or_many(key, codes):
+        return say[key + "1" if len(codes) == 1 else key].format(name=name, of=of(codes))
+    results = look_up(name, countries)
+    exact = [x for x in results if x[2] and x[1]]
+    similar = [] if exact else [x for x in results if x[2]]
+    down = [x[0] for x in results if x[2] is None]
+    none = [x[0] for x in results if x[2] is not None and x not in exact and x not in similar]
+    blocks = []
+    if none and not exact and not similar:
+        blocks.append(one_or_many("none", none))
+    if similar:
+        blocks.append(say["not_exact"].format(name=name))
+    for c, _, rows, _, working in exact + similar:
+        lines = registry.describe(c, rows, tj.REGISTRY_WORDS if tajik else registry.WORDS)
+        blocks.append(say["found" if exact else "similar"].format(flag=FLAGS[c], name=name, of=names[c]) + "\n" + "\n".join("- " + x for x in lines)
+                      + ("" if working else "\n" + say["stopped"]))
+    if none and (exact or similar):
+        blocks.append(one_or_many("also", none))
+    if down:
+        blocks.append(one_or_many("down", down))
+    blocks += [say["old"].format(of=names[c], date=".".join(reversed(date.split("-")))) for c, _, _, date, _ in results if date]
+    if exact or similar:
+        blocks += [] if exact and brief else [say["same" if exact else "other"]]
+    else:
+        single = countries[0] if len(countries) == 1 else None
+        advice = [] if single and down else [say["visa"]] if single == "UK" else [say["direct"]] if single else [say["license"], say["direct"]] if none else [say["license"]]
+        if not single and none and re.search("[а-яё]", name, re.I):
+            advice.append(say["latin"])
+        if advice:
+            blocks.append("\n\n".join(advice))
+    return "\n\n".join(blocks)
 
 
 FREE_MAIL = re.compile(r"@\s*(gmail|hotmail|outlook|yahoo|mail|bk|list|inbox|yandex|ya|rambler|ukr|proton|protonmail|icloud)\.\w+", re.I)
@@ -495,24 +613,14 @@ def answer_codes(answer, reasons):
     return [c for c in guess_codes(reasons) if c in NEW_SIGNS and c not in codes] + codes
 
 
-def in_registry(agency, country):
-    """Коротко, что нашлось в реестре страны."""
-    lines = look_up(latin(agency), [country]).split("\n")[1:]
-    if not lines:
-        return f"Реестр {COUNTRY_OF[country]} сейчас не отвечает, проверить «{agency}» не удалось."
-    if "не найдено" in lines[0]:
-        more = "Без записи там работодатель не может оформить рабочую визу." if country == "UK" else \
-            "Если это прямой работодатель, а не агентство, его там может и не быть."
-        return f"«{agency}» нет в официальном реестре {COUNTRY_OF[country]}. {more}"
-    return f"В официальном реестре {COUNTRY_OF[country]} нашлось\n" + "\n".join(lines) + \
-        "\nОбъявление мог разместить кто-то другой, сверьте телефон с сайтом компании."
-
-
 CODE = re.compile(r"\b(" + "|".join(tj.SIGNS) + r")\b")  # служебные метки причин, модель иногда вставляет их в объяснение
 
 
 def check_ad(ad):
-    answer = judge(ad)
+    try:
+        answer = judge(ad)
+    except BotError:
+        return check_by_words(ad, tajik=False)
     verdict, reasons, agency, country = parse_answer(answer)
     codes = answer_codes(answer, reasons)
     reasons = [r for r in reasons if not CODE.search(r)]
@@ -520,6 +628,9 @@ def check_ad(ad):
     if verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
+    elif verdict == "Нормально" and agency and stopped(agency, country):
+        verdict = "Проверить"
+        reasons = ["Почему по официальному реестру у вас нет права работать?"]
     elif one:
         verdict, reasons = "Проверить", []
     _found.country, _found.verdict = country, verdict
@@ -527,15 +638,16 @@ def check_ad(ad):
     blocks = [TITLES[verdict]] + ([ONE_NOTE] if one else [])
     ask = []
     if verdict == "Нормально":  # советы «уточните…» - отдельно от того, что в объявлении понятно
-        ask = [r for r in reasons if r.lower().startswith("уточн") and not ("зарплат" in r.lower() and PAY.search(ad))]
+        ask = [r for r in reasons if r.lower().startswith("уточн") and not ("зарплат" in r.lower() and PAY.search(ad))
+               and (agency or not re.search("работодател|нанима|компани", r, re.I))]  # про это скажет сам совет
         reasons = [r for r in reasons if not r.lower().startswith("уточн")]
     if reasons:
         blocks.append(SUBTITLES[verdict] + "\n" + "\n".join("- " + r for r in reasons[:5]))
     if ask:
         blocks.append(BEFORE + "\n" + "\n".join("- " + re.sub(r"^уточн\w+,?\s*", "", r, flags=re.I) for r in ask))
     if agency and country in registry.AUTO:
-        blocks.append(in_registry(agency, country))
-    blocks.append((TO_DO + "\n" if verdict == "Подозрительно" else "") + (ADVICE_STOP if stop else ADVICE[verdict]))
+        blocks.append(registry_report(agency, [country], brief=verdict == "Нормально"))
+    blocks.append((TO_DO + "\n" if verdict == "Подозрительно" else "") + (ADVICE_STOP if stop else ADVICE_NOBODY if verdict == "Нормально" and not agency else ADVICE[verdict]))
     return "\n\n".join(blocks)
 
 
@@ -751,22 +863,6 @@ def set_lang(chat_id, lang):
              commands=[{"command": c, "description": d} for c, d in zip(("start", "agency", "country"), words)])
 
 
-def look_up_tj(name, countries):
-    out = [tj.REGISTRY["title"].format(name)]
-    for block, c in zip(look_up(name, countries, separate=True), countries):
-        lines = block.split("\n")[1:]
-        if not lines:
-            text = tj.REGISTRY["down"]
-        elif lines[0].startswith("- не найдено"):
-            text = tj.REGISTRY["none"]
-        else:
-            text = "\n" + "\n".join(lines)
-            for ru, word in tj.REGISTRY_WORDS:
-                text = text.replace(ru, word)
-        out.append(f"{tj.COUNTRY_NAMES[c]}: {text}")
-    return "\n".join(out)
-
-
 # если модель не назвала код причины, он определяется по словам из её русского объяснения
 NEW_SIGNS = {"КУРЕР", "АРТИШ", "МАРКАЗ", "СУПОРИШ"}
 SIGN_WORDS = [("КУРЕР", r"курьер|конверт|чуж\w+ (деньг|наличн)|перевоз\w* наличн|карт[уы] на себя|на себя карт|\bsim\b"), ("АРТИШ", r"военн|контракт\w* с (мо\b|арми|вооруж)|минобор|новы\w+ территори|\bсво\b"),
@@ -784,7 +880,10 @@ def guess_codes(reasons):
 
 
 def check_ad_tj(ad):
-    answer = judge(ad)
+    try:
+        answer = judge(ad)
+    except BotError:
+        return check_by_words(ad, tajik=True)
     verdict, reasons, agency, country = parse_answer(answer)
     codes = answer_codes(answer, reasons)
     reasons = [r for r in reasons if not CODE.search(r)]
@@ -792,11 +891,13 @@ def check_ad_tj(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     if verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
+    elif verdict == "Нормально" and agency and stopped(agency, country):
+        verdict, codes = "Проверить", ["ИҶОЗАТ"]
     elif verdict == "Нормально" and ONE in answer:
         verdict = "Проверить"
         codes = None
     if verdict == "Проверить" and codes:  # здесь нужны вопросы работодателю, а не замечания
-        codes = [c for c in codes if c in tj.QUESTIONS or c == "НОМ"] or ["КОРФАРМО"]
+        codes = [c for c in codes if c in tj.QUESTIONS or c in ("НОМ", "ИҶОЗАТ")] or ["КОРФАРМО"]
     if verdict == "Подозрительно":  # вопросы работодателю - не причины, их показываем, только если больше нечего
         codes = [c for c in codes if c not in tj.QUESTIONS] or codes
     _found.country, _found.verdict = country, verdict
@@ -806,19 +907,19 @@ def check_ad_tj(ad):
         blocks.append(tj.ONE_NOTE)
     elif verdict != "Нормально":
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
-            "- " + tj.SIGNS[c][1] for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
+            "- " + (tj.STOPPED if c == "ИҶОЗАТ" else tj.SIGNS[c][1]) for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
         if reasons and (not codes or (verdict == "Подозрительно" and set(codes) <= tj.QUESTIONS)):  # готового текста нет: лучше объяснить по-русски, чем не объяснить
             blocks.append(tj.IN_RUSSIAN + "\n" + "\n".join("- " + r for r in reasons[:3]))
     if agency and country in registry.AUTO:
-        blocks.append(look_up_tj(latin(agency), [country]) + "\n" + tj.AGENCY_NOTE)
-    blocks.append((tj.TO_DO + "\n" if verdict == "Подозрительно" else "") + (tj.ADVICE_STOP if stop else tj.ADVICE[verdict]))
+        blocks.append(registry_report(agency, [country], tajik=True, brief=verdict == "Нормально"))
+    blocks.append((tj.TO_DO + "\n" if verdict == "Подозрительно" else "") + (tj.ADVICE_STOP if stop else tj.ADVICE_NOBODY if verdict == "Нормально" and not agency else tj.ADVICE[verdict]))
     return "\n\n".join(blocks)
 
 
 def find_agency_tj(name):
     if len(registry.norm(name)) < 3:
         return tj.ASK_AGENCY
-    return look_up_tj(latin(name[:80]), list(registry.AUTO)) + "\n\n" + tj.AGENCY_NOTE
+    return registry_report(name[:80], registry.AUTO, tajik=True)
 
 
 def free_tj(text, chat_id, spare):
@@ -836,12 +937,20 @@ def free_tj(text, chat_id, spare):
     return answer if tajik else spare
 
 
+TROUBLE_TJ = {"БЕДА": "БАЛО", "ОБМАНУЛИ": "ФИРЕБ", "ЗАРПЛАТА": "МУЗД", "ПАСПОРТ": "ПАСПОРТ"}
+
+
 def talk_tj(text, chat_id):
     if in_trouble(text):
-        return tj.ANSWERS[{"БЕДА": "БАЛО", "ОБМАНУЛИ": "ФИРЕБ"}[in_trouble(text)]][1]
+        return tj.ANSWERS[TROUBLE_TJ[in_trouble(text)]][1]
+    if simple.small_talk(text):
+        return tj.SMALL_TALK[simple.small_talk(text)]
     if looks_like_ad(text):
         return check_ad_tj(text)
-    answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}]).strip()
+    try:
+        answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}]).strip()
+    except BotError:
+        return without_model(text, tajik=True)
     found = re.match(r"\W*(\w+)[\s|:*-]*(.*)", answer)
     head, rest = (found.group(1).upper(), found.group(2).strip("«»\"*`. ")) if found else ("", "")
     if head == "ОБЪЯВЛЕНИЕ":
@@ -853,7 +962,7 @@ def talk_tj(text, chat_id):
     if head not in tj.ANSWERS:
         print(f"тадж.: неизвестный код {head[:20]!r}", file=sys.stderr)
     ready = tj.ANSWERS.get(head, tj.ANSWERS["ДИГАР"])[1]
-    return ready if head in ("ПУЛ", "БАЛО", "ФИРЕБ") else free_tj(text, chat_id, ready)  # опасные случаи - только готовый текст
+    return ready if head in ("ПУЛ", *TROUBLE_TJ.values()) else free_tj(text, chat_id, ready)  # опасные случаи - только готовый текст
 
 
 def menu_tj(text, chat_id, question):
@@ -938,8 +1047,7 @@ def latin(name):
 def find_agency(name):
     if len(registry.norm(name)) < 3:
         return ASK_AGENCY
-    name = latin(name[:80])
-    return f"Ищу «{name}» в официальных реестрах.\n\n" + look_up(name, registry.AUTO) + "\n\n" + NOTE
+    return registry_report(name[:80], registry.AUTO)
 
 
 JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набор|набира|приглаша|оклад|зарплат|график|смен[аы]|опыт", re.I)
@@ -964,7 +1072,7 @@ NO_NAME = ("", "нет", "название", "не указано")
 
 
 def in_trouble(text):
-    """БЕДА, ОБМАНУЛИ или None. Ищется по словам, потому что модель может не заметить беду. Длинный текст - скорее объявление."""
+    """БЕДА, ЗАРПЛАТА, ОБМАНУЛИ, ПАСПОРТ или None. Ищется по словам, потому что модель может не заметить беду. Длинный текст - скорее объявление."""
     kind = simple.trouble(text) if len(text) < 200 else None
     return kind if kind in READY else None
 
@@ -973,14 +1081,19 @@ def talk(text, chat_id):
     """Обычный разговор. Модель сама решает: это объявление, вопрос об агентстве или беседа."""
     if in_trouble(text):
         return READY[in_trouble(text)]
+    if simple.small_talk(text):
+        return SMALL_TALK[simple.small_talk(text)]
     if looks_like_ad(text):
         return check_ad(text)
-    answer = ask_model([{"role": "system", "content": CHAT}, *recall(chat_id),
-                        {"role": "user", "content": hide_personal(text)}]).strip()
+    try:
+        answer = ask_model([{"role": "system", "content": CHAT}, *recall(chat_id),
+                            {"role": "user", "content": hide_personal(text)}]).strip()
+    except BotError:
+        return without_model(text, tajik=False)
     first = answer.splitlines()[0].strip("*`. ").upper() if answer else ""
-    for word in (*READY, "ОБЪЯВЛЕНИЕ"):  # модель могла добавить к слову пояснение или написать его не в первой строке
+    for word in ("БЕДА", "ОБМАНУЛИ", "ОБЪЯВЛЕНИЕ"):  # модель могла добавить к слову пояснение или написать его не в первой строке
         if first == word or re.search(rf"^\W*{word}\b", answer, re.M):
-            return READY[word] if word in READY else check_ad(text)
+            return READY[simple.refine(word, text)] if word in READY else check_ad(text)
     agency = re.search(r"^\W*АГЕНТСТВО\W+(.*)$", answer, re.M)
     if agency:
         name = agency.group(1).strip("«»\"*`. ")
@@ -988,6 +1101,34 @@ def talk(text, chat_id):
             name = text  # прислали только название, а модель его сократила
         return ASK_AGENCY if name.lower() in NO_NAME else find_agency(name)
     return answer.replace("**", "")
+
+
+def without_model(text, tajik):
+    """Ни одна модель не ответила: отвечаем на то, что можно понять по словам."""
+    texts = tj if tajik else sys.modules[__name__]
+    if simple.trouble(text) == "ПУЛ" and not (JOB.search(text) and len(text) > 60):
+        return tj.ANSWERS["ПУЛ"][1] if tajik else MONEY
+    name = simple.company(text)
+    if name and not PAY.search(text):
+        return (find_agency_tj if tajik else find_agency)(name)
+    if simple.signs(text) or (PAY.search(text) and len(text) >= 25) or len(text) >= LONG_AD:
+        return check_by_words(text, tajik)
+    country = simple.country(text)
+    if country and len(text) < 100:
+        return (tj.INFO if tajik else COUNTRY_INFO)[country] + "\n\n" + texts.REMINDER
+    return texts.OFFLINE
+
+
+def check_by_words(ad, tajik):
+    """Проверка объявления без модели. Зелёного и жёлтого здесь нет: найден явный признак или честное «не смог проверить»."""
+    texts = tj if tajik else sys.modules[__name__]
+    found = simple.signs(ad)
+    if not found:
+        return texts.NOT_CHECKED
+    _found.country, _found.verdict = simple.country(ad), "Подозрительно"
+    reasons = "\n".join("- " + (tj.SIGNS[code][1] if tajik else why) for code, why in found[:3])
+    advice = texts.ADVICE_STOP if STOP & {code for code, _ in found} else texts.ADVICE["Подозрительно"]
+    return "\n\n".join([texts.TITLES["Подозрительно"], texts.SUBTITLES["Подозрительно"] + "\n" + reasons, texts.BY_WORDS, texts.TO_DO + "\n" + advice])
 
 
 def speaks_tajik(text, chat_id, question=""):

@@ -22,6 +22,7 @@ import io
 import json
 import re
 import socket
+import time
 import urllib.parse
 import urllib.request
 
@@ -59,89 +60,81 @@ def get(url, data=None, headers=None):
         return r.read()
 
 
-# ---------- Норвегия ----------
+# ---------- Загрузка: (дата данных, строки), в строке только то, что нужно для ответа ----------
 
 NO_API = "https://data.arbeidstilsynet.no/bemanningsforetaksregisteret2/api/virksomheter"
-NO_STATUS = {"Godkjent": "одобрено", "Ikke godkjent": "НЕ одобрено"}
+PL_API = "https://stor.praca.gov.pl/api/kraz/lista"
+UK_PAGE = "https://www.gov.uk/api/content/government/publications/register-of-licensed-sponsors-workers"
 
 
 @functools.lru_cache(None)
 def load_norway():
-    return json.loads(get(NO_API))
-
-
-def check_norway(name):
-    reg = load_norway()
-    hits = [x for x in reg["data"] if match(name, x["navn"])]
-    head = (f"Норвегия, реестр кадровых агентств Arbeidstilsynet "
-            f"({len(reg['data'])} записей, данные от {reg['metadata']['datoTidGenerert'][:10]})")
-    if not hits:
-        return head, ["не найдено"]
-    lines = []
-    for x in hits[:5]:
-        city = (x.get("forretningsadresse") or {}).get("poststed", "")
-        status = NO_STATUS.get(x["godkjenningsstatus"], x["godkjenningsstatus"])
-        lines.append(f"{x['navn']} (орг. № {x['organisasjonsnummer']}, {city}) - {status}")
-    return head, lines
-
-
-# ---------- Польша ----------
-
-PL_API = "https://stor.praca.gov.pl/api/kraz/lista"
+    reg = json.loads(get(NO_API))
+    return reg["metadata"]["datoTidGenerert"][:10], [
+        [x["navn"].strip(), str(x["organisasjonsnummer"]), (x.get("forretningsadresse") or {}).get("poststed") or "",
+         x["godkjenningsstatus"]] for x in reg["data"]]
 
 
 @functools.lru_cache(None)
 def load_poland():
     body = json.dumps({"stronicowanie": {"strona": 0, "rozmiarStrony": 20000}}).encode()
-    return json.loads(get(PL_API, body, {"Content-Type": "application/json"}))["lista"]
-
-
-def check_poland(name):
-    agencies = load_poland()
-    hits = [x for x in agencies if match(name, x["nazwaAgencji"])]
-    head = f"Польша, реестр агентств занятости KRAZ ({len(agencies)} записей)"
-    if not hits:
-        return head, ["не найдено"]
-    lines = []
-    for x in hits[:5]:
-        flags = []
-        if x.get("zawieszenie") == "tak":
-            flags.append("деятельность ПРИОСТАНОВЛЕНА")
-        if x.get("zakazProwDzialalnosci"):
-            flags.append("ЗАПРЕТ на деятельность")
-        foreigners = {"tak": "да", "nie": "нет"}.get(x.get("uslugiDlaCudzoziemcow"), "не указано")
-        lines.append(f"{x['nazwaAgencji'].strip()} (№ {x['nrWRejestrze']} от {x['dataWpisu']}, "
-                     f"{x['miejscowosc']}; работает с иностранцами: {foreigners}"
-                     + (", " + ", ".join(flags) if flags else "") + ")")
-    return head, lines
-
-
-# ---------- Великобритания ----------
-
-UK_PAGE = "https://www.gov.uk/api/content/government/publications/register-of-licensed-sponsors-workers"
+    rows = json.loads(get(PL_API, body, {"Content-Type": "application/json"}))["lista"]
+    return time.strftime("%Y-%m-%d"), [
+        [x["nazwaAgencji"].strip(), str(x["nrWRejestrze"]), x["miejscowosc"] or "", x.get("uslugiDlaCudzoziemcow") or "",
+         "zakaz" if x.get("zakazProwDzialalnosci") else "zawieszona" if x.get("zawieszenie") == "tak" else ""] for x in rows]
 
 
 @functools.lru_cache(None)
 def load_uk():
     page = json.loads(get(UK_PAGE))
     csv_url = next(a["url"] for a in page["details"]["attachments"] if a["url"].endswith(".csv"))
-    rows = list(csv.DictReader(io.StringIO(get(csv_url).decode("utf-8-sig", "replace"))))
-    return page, rows
+    rows = csv.DictReader(io.StringIO(get(csv_url).decode("utf-8-sig", "replace")))
+    return page["public_updated_at"][:10], [
+        [x["Organisation Name"].strip(), x["Town/City"].strip(), x["Route"].strip(), x["Type & Rating"].strip()] for x in rows]
 
 
-def check_uk(name):
-    page, rows = load_uk()
-    hits = [r for r in rows if match(name, r["Organisation Name"])]
-    head = (f"Великобритания, реестр спонсоров рабочих виз ({len(rows)} записей, "
-            f"обновлён {page['public_updated_at'][:10]})")
-    if not hits:
-        return head, ["не найдено. Без записи в реестре работодатель не может оформить рабочую "
-                      "визу; если найдено не то, ищите по юридическому названию (Ltd, Limited)"]
-    return head, [f"{r['Organisation Name']} ({r['Town/City'].strip()}) - {r['Route'].strip()}, "
-                  f"{r['Type & Rating']}" for r in hits[:8]]
+LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk}
+AUTO = list(LOAD)
 
 
-AUTO = {"NO": check_norway, "PL": check_poland, "UK": check_uk}
+# ---------- Поиск ----------
+
+def search(name, rows):
+    """(точные совпадения, похожие). «Olden Job sp. z o.o.» для «Olden Job» точное, «Big Olden Job» похожее."""
+    key = norm(name)
+    if not key:
+        return [], []
+    hint = max(key.split(), key=len)  # быстрый отбор: в британском реестре больше 140 тысяч строк
+    hits = [x for x in rows if hint in x[0].upper() and match(name, x[0])]
+    exact = [x for x in hits if any(norm(part) == key for part in re.split(r"\bt/a\b|\btrading as\b", x[0], flags=re.I))]
+    return exact, sorted((x for x in hits if x not in exact), key=lambda x: (not norm(x[0]).startswith(key), len(x[0])))
+
+
+WORDS = {"Godkjent": "одобрено", "Ikke godkjent": "НЕ одобрено", "tak": "работает с иностранцами", "nie": "с иностранцами не работает",
+         "zakaz": "деятельность ЗАПРЕЩЕНА", "zawieszona": "деятельность ПРИОСТАНОВЛЕНА", "visa": "даёт визы"}
+
+
+def allowed(country, row):
+    """Может ли агентство сейчас работать: строка в реестре есть и у тех, кому это запретили."""
+    return row[3] != "Ikke godkjent" if country == "NO" else not row[4] if country == "PL" else True
+
+
+def describe(country, rows, words=WORDS, most=3):
+    """Строки реестра словами, не больше most. Британский реестр даёт строку на каждый вид визы, они собираются в одну."""
+    out = {}
+    for x in rows:
+        if country == "UK":
+            out.setdefault((x[0], x[1]), []).append(x[2])
+        elif country == "NO":
+            out[x[0], x[1]] = [x[2], "№ " + x[1], words.get(x[3], x[3])]
+        else:
+            out[x[0], x[1]] = [x[2], "№ " + x[1], words.get(x[3], ""), words.get(x[4], "")]
+    lines = []
+    for (title, second), rest in list(out.items())[:most]:
+        if country == "UK":
+            rest = [second, words["visa"] + " " + ", ".join(dict.fromkeys(rest))]
+        lines.append(", ".join(x for x in [title, *rest] if x))
+    return lines
 
 
 # ---------- Правила проверки по странам ----------
@@ -160,6 +153,11 @@ INFO = {
   за деньги, - признак мошенничества.
 - Официальный сайт программы: https://www.eps.go.kr""",
     "RU": """Россия
+- Гражданам Таджикистана виза не нужна. Для работы нужен патент.
+- Документы на патент подают в МВД в течение 30 дней после въезда:
+  https://онлайнинспекция.рф/reminder/243
+- Цель въезда должна быть «работа». Её указывают до поездки в заявлении о въезде,
+  в приложении ruID.
 - Частные агентства, которые направляют работников к другим компаниям
   (предоставление персонала), должны быть в реестре аккредитованных частных агентств
   занятости Роструда: https://rostrud.gov.ru/rostrud/deyatelnost/?CAT_ID=6919
@@ -217,21 +215,25 @@ def main():
         p.print_help()
         return
 
-    countries = [a.country.upper()] if a.country else list(AUTO)
+    countries = [a.country.upper()] if a.country else AUTO
     for name in a.names:
         print(f"=== {name}")
         for c in countries:
-            try:
-                head, lines = AUTO[c](name)
-            except KeyError:
+            if c not in LOAD:
                 print(f"{c}: автоматической проверки нет, см. --info {c}")
                 continue
+            try:
+                date, rows = LOAD[c]()
             except Exception as e:  # сеть, сайт реестра недоступен
                 print(f"{c}: реестр недоступен ({e.__class__.__name__}: {e})")
                 continue
-            print(head)
-            for line in lines:
-                print("  " + line)
+            exact, similar = search(name, rows)
+            print(f"{c}: {len(rows)} записей, данные от {date}")
+            for title, found in (("совпадает", exact), ("похоже", similar)):
+                for line in describe(c, found, most=5):
+                    print(f"  {title}: {line}")
+            if not exact and not similar:
+                print("  не найдено")
         print()
     print(NOTE)
 

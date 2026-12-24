@@ -18,7 +18,7 @@ import simple  # noqa: E402
 import texts_tj as tj  # noqa: E402
 
 bad, count = [], 0
-ASK, JUDGE, LOOK, OPEN, READ = bot.ask_model, bot.judge, bot.look_up, bot.open_link, bot.read_photo
+ASK, JUDGE, OPEN, READ = bot.ask_model, bot.judge, bot.open_link, bot.read_photo
 # надписи записаны здесь ещё раз словами: если сравнивать с переменными бота, подмену текста не заметить
 LABELS = {"ru": ("Правила для ", "👍 Помогло", "👎 Не помогло"),
           "tj": ("Қоидаҳо барои ", "👍 Кӯмак кард", "👎 Кӯмак накард")}
@@ -84,8 +84,6 @@ def verdicts():
         rows = p["reply_markup"]["inline_keyboard"]
         rules, up, down = LABELS[lang]
         stop = verdict == "Подозрительно" and code in bot.STOP
-        check(f"{name}: совет", ((tj if lang == "tj" else bot).ADVICE_STOP in p["text"]) == stop, p["text"])
-        stop = verdict == "Подозрительно" and code in bot.STOP
         check(f"{name}: совет не откликаться", ((tj if lang == "tj" else bot).ADVICE_STOP in p["text"]) == stop, p["text"])
         want = ([rules] if country != "нет" else []) + [up, down]
         got = [b["text"] for r in rows for b in r]
@@ -122,8 +120,10 @@ def menus():
 
 def twins():
     """В русских и таджикских текстах один и тот же набор ответов."""
-    for name in ("TITLES", "ADVICE", "LINK_ERRORS", "PHOTO_ERRORS", "COUNTRY_NAMES"):
+    for name in ("TITLES", "ADVICE", "LINK_ERRORS", "PHOTO_ERRORS", "COUNTRY_NAMES", "REPORT", "SMALL_TALK"):
         check(f"тексты на двух языках: {name}", getattr(bot, name).keys() == getattr(tj, name).keys())
+    check("слова реестров на двух языках", bot.registry.WORDS.keys() == tj.REGISTRY_WORDS.keys())
+    check("готовый ответ на каждую беду на двух языках", bot.READY.keys() == bot.TROUBLE_TJ.keys() and set(bot.TROUBLE_TJ.values()) <= tj.ANSWERS.keys())
     check("тексты на двух языках: справки", bot.COUNTRY_INFO.keys() == tj.INFO.keys() == bot.FLAGS.keys() == bot.COUNTRY_OF.keys())
 
 
@@ -150,11 +150,103 @@ def troubles():
         bot.ask_model = ASK
         for c in bot.registry.AUTO:
             bot.judge = lambda ad, c=c: f"1 | С | Нормально | понятно\nАГЕНТСТВО | Olden Job | {c}"
-            for found in (bot.DOWN.format(bot.COUNTRY_NAMES[c]), "Реестр:\n- не найдено", "Реестр:\n- OLDEN JOB (№ 1 от 2020-01-01, Gdańsk; работает с иностранцами: да)"):
-                bot.look_up = lambda name, countries, separate=False, found=found: [found] if separate else found
-                p = say(f"{lang} реестр {c} {found[:20]}", chat, text=AD[lang])
-                check(f"{lang} реестр {c}: про агентство сказано", "Olden Job" in p["text"] or "olden job" in p["text"].lower(), p["text"])
-        bot.judge, bot.look_up = JUDGE, LOOK
+            for row in (None, [], ["OLDEN JOB LTD", *ROWS[c][0][1:]], ["BIG OLDEN JOB", *ROWS[c][0][1:]]):
+                registers(**{c: row and [row] if row is not None else None})
+                p = say(f"{lang} реестр {c} {row}", chat, text=AD[lang])
+                check(f"{lang} реестр {c} {row}: про агентство сказано", "olden job" in p["text"].lower() or (row is None and texts.COUNTRY_NAMES[c][:4] in p["text"]), p["text"])
+        bot.judge = JUDGE
+
+
+ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW AS", "912345679", "Oslo", "Ikke godkjent"]],
+        "PL": [["OLDEN JOB SP. Z O.O.", "34180", "Gdańsk", "tak", ""], ["STOP JOB", "5", "Łódź", "nie", "zawieszona"]],
+        "UK": [["HOPS Labour Solutions Ltd", "Ross-on-Wye", "Seasonal Worker", "Temporary Worker (A rating)"], ["HOPS Labour Solutions Ltd", "Ross-on-Wye", "Skilled Worker", "Worker (A rating)"],
+               ["BIG ORANGE MEDIA LTD", "Reigate", "Skilled Worker", "Worker (A rating)"]]}
+
+
+def registers(**rows):
+    """Подставные реестры. None - сайт реестра не отвечает."""
+    def load(found):
+        def f():
+            if found is None:
+                raise OSError
+            return "2026-12-24", found
+        f.cache_clear = lambda: None
+        return f
+    bot._rows.clear()
+    bot.registry.LOAD = {c: load(rows.get(c, ROWS[c])) for c in bot.registry.AUTO}
+
+
+def agencies():
+    """Поиск фирмы: нашлась, похожая, не нашлась, реестр не отвечает, старая копия."""
+    def ask(lang, name, **rows):
+        registers(**rows)
+        chat = next(_chat)
+        bot._lang[chat] = lang
+        return say(f"{lang} фирма {name} {[c for c, v in rows.items() if v is None]}", chat, text="/agency " + name)["text"]
+    check("найдено", "🇵🇱 «Olden Job» есть в официальном реестре Польши\n- OLDEN JOB SP. Z O.O., Gdańsk, № 34180, работает с иностранцами" in ask("ru", "Olden Job"))
+    check("найдено: где ещё нет", "В реестрах Норвегии и Великобритании такого названия нет." in ask("ru", "Olden Job"))
+    check("найдено русскими буквами", "есть в официальном реестре Польши" in ask("ru", "олден джоб"))
+    check("виды виз в одной строке", "HOPS Labour Solutions Ltd, Ross-on-Wye, даёт визы Seasonal Worker, Skilled Worker" in ask("ru", "HOPS Labour Solutions"))
+    for name in ("Stop Job", "Bad Crew"):
+        check(f"агентству запрещено: {name}", "не имеет права работать" in ask("ru", name) and "ҳаққи кор карданро надорад" in ask("tj", name))
+    check("похожее - это не найдено", "Точного совпадения с «Orange» нет." in ask("ru", "Orange") and "есть похожие названия" in ask("ru", "Orange") and "есть в официальном" not in ask("ru", "Orange"))
+    text = ask("ru", "Дилшод Тревел")
+    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах Норвегии, Польши и Великобритании.") and "Минтруде" in text and "латиницей" in text, text)
+    text = ask("ru", "Nobody", NO=None, PL=None)
+    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в официальном реестре Великобритании.\n\nРеестры Норвегии и Польши сейчас не отвечают"), text)
+    text = ask("tj", "Nobody", NO=None, PL=None, UK=None)
+    check("не ответил ни один", "ҳоло ҷавоб намедиҳанд" in text and "нест." not in text, text)
+
+    registers()
+    for lang, country, agency in itertools.product(("ru", "tj"), ("NO", "PL"), ("Bad Crew", "Stop Job", "Nord Crew", "Olden Job")):
+        bot.judge = lambda ad, a=agency, c=country: f"1 | С | Нормально | понятно\nАГЕНТСТВО | {a} | {c}"
+        text = say(f"{lang} {country} {agency}", text=AD[lang])["text"]
+        banned = (country, agency) in (("NO", "Bad Crew"), ("PL", "Stop Job"))
+        check(f"{lang} {country} {agency}: с запретом на работу зелёного нет", text.startswith("🟡" if banned else "🟢"), text)
+        check(f"{lang} {country} {agency}: совет не повторяется", text.count("сайт") <= (2 if "нест" in text or "нет в" in text else 1) or banned, text)
+    bot.judge = JUDGE
+
+    base, real, was = {}, bot.stats.run, bot.stats.database
+    bot.stats.database = lambda: ("https://x", "T")
+    bot.stats.run = lambda commands, timeout=4: [base.get(c[1]) if c[0] == "GET" else base.update({c[1]: c[2]}) or "OK" for c in commands]
+    try:
+        ask("ru", "Olden Job")
+        check("копии сохранены", {k for k in base if not k.endswith(":day")} == {"sw:reg:NO", "sw:reg:PL"}, list(base))
+        check("копия за сегодня: сайт не нужен", "есть в официальном реестре Польши" in ask("ru", "Olden Job", PL=None) and "копии" not in ask("ru", "Olden Job", PL=None))
+        day, bot.stats.day = bot.stats.day, lambda shift=0: "2026-12-30"
+        text = ask("ru", "Olden Job", PL=None)
+        check("старая копия: сказано, от какого числа", "есть в официальном реестре Польши" in text and "искал по копии от 24.12.2026" in text, text)
+        check("старая копия на таджикском", "нусхаи 24.12.2026" in ask("tj", "Olden Job", PL=None))
+        bot.stats.day = day
+    finally:
+        bot.stats.run, bot.stats.database = real, was
+
+
+def no_models():
+    """Ни одна модель не отвечает: бот отвечает на то, что понятно по словам, и никогда не говорит «всё хорошо»."""
+    def dead(*a, **k):
+        raise bot.LimitError("Языковая модель: ошибка 429")
+    bot.ask_model = dead
+    registers()
+    for lang, text, want in (
+            ("ru", "привет", bot.SMALL_TALK["ПРИВЕТ"]), ("ru", "👍", bot.SMALL_TALK["ХОРОШО"]), ("tj", "Рахмат", tj.SMALL_TALK["СПАСИБО"]), ("tj", "Салом", tj.SMALL_TALK["ПРИВЕТ"]),
+            ("ru", "хозяин забрал паспорт", bot.READY["БЕДА"]), ("ru", "хозяин не платит зарплату 2 месяца", bot.READY["ЗАРПЛАТА"]), ("ru", "я отправил им фото паспорта в вотсап что делать", bot.READY["ПАСПОРТ"]),
+            ("tj", "Маошамро намедиҳанд", tj.ANSWERS["МУЗД"][1]), ("tj", "паспортамро фиристодам", tj.ANSWERS["ПАСПОРТ"][1]), ("tj", "300 доллар фиристодам", tj.ANSWERS["ФИРЕБ"][1]),
+            ("ru", "с меня просят 200 долларов за визу, это обман?", bot.MONEY), ("tj", "Барои виза 300 доллар мепурсанд", tj.ANSWERS["ПУЛ"][1]),
+            ("ru", "Склад в Польше, 2500 евро, виза 400 евро предоплата", "🔴 Есть признаки обмана"), ("tj", "Ба Олмон коргар лозим, 3000 евро, барои ҳуҷҷат 500 евро", "🔴 Аломатҳои қаллобӣ ҳастанд"),
+            ("ru", "Курьер в Москве, 15000 руб в день, забирать конверты у людей", bot.ADVICE_STOP), ("ru", AD["ru"], bot.NOT_CHECKED), ("tj", AD["tj"], tj.NOT_CHECKED),
+            ("ru", "Olden Job нормальная фирма?", "есть в официальном реестре Польши"), ("ru", "агентство Дилшод Тревел надёжное?", "«Дилшод Тревел» нет в реестрах"), ("tj", "Ширкати Olden Job боэътимод аст?", "феҳристи расмии Полша ҳаст"),
+            ("ru", "хочу поехать в корею работать", "программа EPS"), ("ru", "а патент нужен?", "Для работы нужен патент"), ("tj", "Ба Корея рафтан мехоҳам", "EPS"),
+            ("ru", "какая профессия лучше?", bot.OFFLINE), ("tj", "Кадом касб беҳтар аст?", tj.OFFLINE)):
+        chat = next(_chat)
+        bot._lang[chat] = lang
+        p = say(f"без моделей: {text}", chat, text=text)
+        check(f"без моделей: {text}", want in p["text"], p["text"])
+        check(f"без моделей, нет зелёного и жёлтого: {text}", not re.search("[🟢🟡]", p["text"]))
+        check(f"без моделей, кнопки только у красного: {text}", ("inline_keyboard" in p["reply_markup"]) == ("🔴" in p["text"]))
+    bot.open_link = lambda link: ("hh.ru", AD["ru"])
+    check("без моделей: ссылка", say("без моделей: ссылка", text="https://hh.ru/vacancy/1")["text"].endswith(bot.NOT_CHECKED))
+    bot.ask_model, bot.open_link = ASK, OPEN
 
 
 GOOD = "1 | Склад | Подозрительно | просят деньги\nАГЕНТСТВО | нет | PL\nКОДЫ | ПУЛ"
@@ -173,14 +265,14 @@ def models():
             check(f"{lang} Gemini ответил {broken!r}: спросили запасную", p["text"].startswith("🔴"), p["text"][:80])
     del os.environ["GEMINI_API_KEY"]
     bot.judge = lambda ad: GOOD
-    bot.look_up = lambda name, countries, separate=False: "Реестр:\n- не найдено"
+    registers()
     chat = "привет, расскажи про работу"
     for answer, want in (("ОБЪЯВЛЕНИЕ", "🔴"), ("**ОБЪЯВЛЕНИЕ**", "🔴"), ("Ответ\nОБЪЯВЛЕНИЕ", "🔴"), ("ОБЪЯВЛЕНИЕ - это вакансия", "🔴"), ("БЕДА.", bot.HOTLINE),
                          ("Вариант\nБЕДА", bot.HOTLINE), ("ОБМАНУЛИ", "банк"), ("АГЕНТСТВО | Olden Job", "olden job"), ("АГЕНТСТВО: Olden Job", "olden job"),
                          ("АГЕНТСТВО | нет", bot.ASK_AGENCY), ("Привет! Чем помочь?", "Привет")):
         bot.ask_model = lambda *a, answer=answer, **k: answer
         check(f"разговор {answer!r}", want.lower() in say(f"разговор {answer!r}", text=chat)["text"].lower(), want)
-    bot.ask_model, bot.judge, bot.look_up = ASK, JUDGE, LOOK
+    bot.ask_model, bot.judge = ASK, JUDGE
 
 
 def meaning():
@@ -189,8 +281,10 @@ def meaning():
         check(f"не {code}: {reason}", code not in bot.guess_codes([reason]))
     for reason, code in (("платят за отзывы", "СУПОРИШ"), ("оплачиваемые задания с пополнением баланса", "СУПОРИШ"), ("контракт с Минобороны", "АРТИШ"), ("просят sim-карту на своё имя", "КУРЕР"), ("просят 200 евро за визу", "ПУЛ")):
         check(f"{code}: {reason}", code in bot.guess_codes([reason]))
-    for text, want in (("хозяин забрал паспорт", "БЕДА"), ("Паспортамро корфармо гирифт", "БЕДА"), ("паспорт забрали и не отдают", "БЕДА"), ("нас не выпускают", "БЕДА"), ("хозяин не платит зарплату 2 месяца", "БЕДА"),
-                       ("Маошамро намедиҳанд", "БЕДА"), ("я отправил 500 долларов за визу", "ОБМАНУЛИ"), ("Ман 300 доллар фиристодам", "ОБМАНУЛИ"), ("меня обманули", "ОБМАНУЛИ"),
+    for text, want in (("хозяин забрал паспорт", "БЕДА"), ("Паспортамро корфармо гирифт", "БЕДА"), ("паспорт забрали и не отдают", "БЕДА"), ("нас не выпускают", "БЕДА"), ("хозяин не платит зарплату 2 месяца", "ЗАРПЛАТА"), ("нам не заплатили за работу", "ЗАРПЛАТА"), ("хозяин не платит и забрал паспорт", "БЕДА"), ("зарплату не дают", "ЗАРПЛАТА"),
+                       ("я отправил им фото паспорта в вотсап что делать", "ПАСПОРТ"), ("фото паспорта отправила, что теперь?", "ПАСПОРТ"), ("я отправил паспорт и 200 долларов", "ОБМАНУЛИ"), ("паспортамро фиристодам", "ПАСПОРТ"),
+                       ("Эълонро фиристодам, бинед", None), ("нужно ли отправлять паспорт?", None), ("за визу не платите", None),
+                       ("Маошамро намедиҳанд", "ЗАРПЛАТА"), ("я отправил 500 долларов за визу", "ОБМАНУЛИ"), ("Ман 300 доллар фиристодам", "ОБМАНУЛИ"), ("меня обманули", "ОБМАНУЛИ"),
                        ("Склад в Польше, 2500 евро, жильё", None), ("не платите вперёд?", None), ("какие документы забрать с собой?", None), ("я отправил резюме, что дальше?", None),
                        ("нужен ли загранпаспорт?", None), ("Требуется водитель, зарплату не задерживаем, паспорт обязателен", None), ("можно ли держать деньги в банке?", None)):
         got = bot.in_trouble(text)
@@ -223,7 +317,15 @@ def meaning():
         bot.open_link = lambda link, host=host: (host, page)
         check(f"сайт {host}", ("не проверяю" not in say(f"сайт {host}", text="https://a.ru/1")["text"]) == known)
     bot.open_link = OPEN
-    check("справка о реестрах без разорванных строк", not re.search(r"\n +", bot.NOTE) and "\n  " not in "".join(bot.COUNTRY_INFO.values()))
+    check("справки без разорванных строк", "\n  " not in "".join(bot.COUNTRY_INFO.values()))
+    for kind, text, want in (("БЕДА", "второй месяц без зарплаты сижу", "ЗАРПЛАТА"), ("БЕДА", "нас держат силой и не платят", "БЕДА"), ("БЕДА", "второй месяц работаем, денег нет, хозяин говорит потом", "ЗАРПЛАТА"), ("БЕДА", "не дают уехать, требуют деньги", "БЕДА"), ("БЕДА", "заставляют работать без денег", "БЕДА"), ("БЕДА", "брат пропал на стройке", "БЕДА"), ("ОБМАНУЛИ", "они получили мой паспорт и пропали", "ПАСПОРТ"), ("ОБМАНУЛИ", "взяли паспорт и деньги и пропали", "ОБМАНУЛИ")):
+        check(f"беду уточнили: {text}", simple.refine(kind, text) == want)
+    for agency, lang in itertools.product(("нет", "Хлебозавод"), ("ru", "tj")):
+        bot.judge = lambda ad, agency=agency: f"1 | С | Нормально | зарплата указана; уточните, кто работодатель\nАГЕНТСТВО | {agency} | RU"
+        text = say(f"{lang} зелёный, работодатель {agency}", text=AD[lang])["text"]
+        texts = tj if lang == "tj" else bot
+        check(f"{lang} зелёный, работодатель {agency}: совет подходит", (texts.ADVICE_NOBODY in text, texts.ADVICE["Нормально"] in text) == (agency == "нет", agency != "нет"), text)
+        check(f"{lang} зелёный, работодатель {agency}: без повтора", lang == "tj" or ("кто работодатель" in text) == (agency != "нет"), text)
     for raw, want in (("08:56 1 92 < 3 Менеджер по закупкам", "«Менеджер"), ("9:41 LTE 100% Повар в Дубай, жильё", "«Повар"), ("10:00-19:00 график, склад в Казани", "«10:00-19:00"), ("3 повара в Дубай, жильё есть", "«3 повара")):
         bot.read_photo = lambda photo, raw=raw: raw + ", договор, оклад 80 000 руб в месяц, ищем с опытом работы, график 5/2, звоните"
         check(f"фото: часы и заряд не видны: {raw[:20]}", want in say("часы на фото", photo=[{"file_id": "1"}])["text"])
@@ -244,7 +346,7 @@ def main():
     bot.stats.count = bot.stats.vote = lambda *a, **k: None
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (twins, menus, verdicts, troubles, models, meaning):
+        for part in (twins, menus, verdicts, troubles, agencies, no_models, models, meaning):
             part()
     finally:
         sys.stderr = log

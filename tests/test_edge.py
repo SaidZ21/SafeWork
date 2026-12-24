@@ -239,11 +239,12 @@ def photos():
     check("после меню кнопки нет", said[-1][1]["reply_markup"], bot.MAIN)
     calls = []
 
-    def down(name):
-        calls.append(name)
+    def down():
+        calls.append(1)
         raise OSError
-    bot.registry.AUTO = {"PL": down}
-    check("реестр недоступен: так и написано", "недоступен" in bot.look_up("x", ["PL"]) and "недоступен" in bot.look_up("x", ["PL"]), True)
+    down.cache_clear = lambda: None
+    bot.registry.LOAD = {"PL": down}
+    check("реестр не отвечает: так и написано", ["не отвечает" in bot.registry_report("Abc", ["PL"]) for _ in range(2)], [True, True])
     check("реестр недоступен: второй раз не ждём", len(calls), 1)
     check("латиница", bot.latin("олден джоб"), "olden job")
 
