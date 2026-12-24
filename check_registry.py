@@ -4,10 +4,12 @@
   NO  Норвегия        - реестр кадровых агентств Arbeidstilsynet
   PL  Польша          - реестр агентств занятости KRAZ
   UK  Великобритания  - реестр работодателей-спонсоров виз (Home Office)
+  CZ  Чехия           - реестр агентств занятости Министерства труда
+  LT  Литва           - список компаний временного трудоустройства (инспекция труда VDI)
 
 Подсказки, как проверить вручную (у этих стран нет открытого реестра для скрипта
 или проверка устроена иначе):
-  TJ Таджикистан, KR Корея, RU Россия, DE Германия, AE ОАЭ
+  TJ Таджикистан, KR Корея, RU Россия, DE Германия, AE ОАЭ, CN Китай
 
 Примеры:
   python check_registry.py "Olden Job"                # все автоматические реестры
@@ -18,11 +20,14 @@
 import argparse
 import csv
 import functools
+import html
+import http.cookiejar
 import io
 import json
 import re
 import socket
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -33,15 +38,23 @@ LEGAL_FORMS = [
     "SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ", "SPOLKA Z OGRANICZONA ODPOWIEDZIALNOSCIA",
     "SP Z O O", "SP ZOO", "SPÓŁKA AKCYJNA", "LIMITED", "LTD", "PLC", "LLP",
     "ASA", "AS", "NUF", "AB", "GMBH", "OOO", "ООО",
+    "SPOL S R O", "S R O", "SRO", "A S", "UZDAROJI AKCINE BENDROVE", "MAZOJI BENDRIJA", "UAB", "MB", "VSI",
 ]
+PLAIN = {c: unicodedata.normalize("NFKD", chr(c))[0] for c in range(0xC0, 0x250) if unicodedata.decomposition(chr(c))}
+PLAIN.update(str.maketrans({"Ł": "L", "ł": "l", "Ø": "O", "ø": "o", "Đ": "D", "đ": "d", "Æ": "AE", "æ": "ae", "ß": "ss"}))
+
+
+def plain(name):
+    """«Šiaulių» -> «Siauliu»: люди пишут названия без местных букв."""
+    return name if name.isascii() else name.translate(PLAIN)
 
 
 def norm(name):
-    s = name.upper().replace(".", " ")
-    s = re.sub(r"[^\wÆØÅĄĆĘŁŃÓŚŹŻ ]", " ", s)
+    s = plain(name).upper().replace(".", " ")
+    s = re.sub(r"[^\w ]", " ", s)
     s = " " + re.sub(r"\s+", " ", s) + " "
     for form in LEGAL_FORMS:
-        s = s.replace(" " + form + " ", " ")
+        s = s.replace(" " + plain(form) + " ", " ")
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -93,10 +106,53 @@ def load_uk():
         [x["Organisation Name"].strip(), x["Town/City"].strip(), x["Route"].strip(), x["Type & Rating"].strip()] for x in rows]
 
 
+CZ_FILE = "https://data.mpsv.cz/od/soubory/agentury-prace/agentury-prace.json"
+LT_PAGE = "https://www.vdi.lt/Forms/LD_imones.aspx"
+
+
+@functools.lru_cache(None)
+def load_czechia():
+    """В файле только агентства с действующим разрешением. Отметка «иностранцам» есть лишь у старых разрешений, поэтому она не используется."""
+    today = time.strftime("%Y-%m-%d")
+    return today, [[x["nazev"].strip(), x.get("ico") or "", "", "valid"] for x in json.loads(get(CZ_FILE))["polozky"]
+                   if x.get("nazev") and any((p.get("platnostDo") or "9999") >= today for p in x["povoleni"])]
+
+
+@functools.lru_cache(None)
+def load_lithuania(pause=0.3):
+    """Список разбит на страницы по десять строк. Программа листает их так же, как человек, кнопками внизу, и не торопится."""
+    site = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    site.addheaders = list(UA.items())
+    rows, number, data = [], 1, None
+    while True:
+        with site.open(LT_PAGE, data, timeout=30) as r:
+            page = r.read().decode("utf-8", "replace")
+        for tr in re.findall(r'<tr class="rg(?:Alt)?Row".*?</tr>', page, re.S):
+            cells = [" ".join(html.unescape(re.sub("<[^>]+>", " ", td)).split()) for td in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+            name = cells[2][1:-1] if re.fullmatch(r'"[^"]*"', cells[2]) else cells[2]
+            rows.append([name, cells[1], "", "listed"])
+        now, last, total = map(int, re.search(r"Puslapis (\d+) iš (\d+), viso įrašų (\d+)", page).groups())
+        if now != number:
+            raise OSError("страница не открылась")
+        if now == last:
+            break
+        buttons = re.findall(r"__doPostBack\(&#39;([^&]+)&#39;,&#39;&#39;\)\"[^>]*>(.*?)</a>", page, re.S)
+        names = [(re.sub("<[^>]+>", "", text), target) for target, text in buttons]
+        number += 1
+        target = dict(names).get(str(number)) or [t for text, t in names if text == "..."][-1]
+        form = {html.unescape(k): html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)"[^>]*? value="([^"]*)"', page)}
+        data = urllib.parse.urlencode({**form, "__EVENTTARGET": target, "__EVENTARGUMENT": ""}).encode()
+        time.sleep(pause)
+    if len(rows) != total:
+        raise OSError("список пришёл не целиком")
+    return time.strftime("%Y-%m-%d"), rows
+
+
 # Страницы, где человек может поискать сам, если реестр не ответил боту
 PAGE = {"NO": "https://www.arbeidstilsynet.no/bemanningsvirksomhet/", "PL": "https://stor.praca.gov.pl/portal/#/kraz",
-        "UK": "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers"}
-LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk}
+        "UK": "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers",
+        "CZ": "https://mpsv.gov.cz/hledani-agentur-prace", "LT": LT_PAGE}
+LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk, "CZ": load_czechia, "LT": load_lithuania}
 AUTO = list(LOAD)
 
 
@@ -108,13 +164,14 @@ def search(name, rows):
     if not key:
         return [], []
     hint = max(key.split(), key=len)  # быстрый отбор: в британском реестре больше 140 тысяч строк
-    hits = [x for x in rows if hint in x[0].upper() and match(name, x[0])]
+    hits = [x for x in rows if hint in plain(x[0]).upper() and match(name, x[0])]
     exact = [x for x in hits if any(norm(part) == key for part in re.split(r"\bt/a\b|\btrading as\b", x[0], flags=re.I))]
     return exact, sorted((x for x in hits if x not in exact), key=lambda x: (not norm(x[0]).startswith(key), len(x[0])))
 
 
 WORDS = {"Godkjent": "одобрено", "Ikke godkjent": "НЕ одобрено", "Søknad under behandling": "заявка ещё рассматривается, пока НЕ одобрено", "tak": "работает с иностранцами", "nie": "с иностранцами не работает",
-         "zakaz": "деятельность ЗАПРЕЩЕНА", "zawieszona": "деятельность ПРИОСТАНОВЛЕНА", "visa": "даёт визы"}
+         "zakaz": "деятельность ЗАПРЕЩЕНА", "zawieszona": "деятельность ПРИОСТАНОВЛЕНА", "visa": "даёт визы",
+         "valid": "разрешение действует", "listed": "может отправлять работников в другие фирмы"}
 
 
 def problem(country, row):
@@ -136,7 +193,7 @@ def describe(country, rows, words=WORDS, most=3):
         elif country == "NO":
             out[x[0], x[1]] = [x[2], "№ " + x[1], words.get(x[3], x[3])]
         else:
-            out[x[0], x[1]] = [x[2], "№ " + x[1], words.get(x[3], ""), words.get(x[4], "")]
+            out[x[0], x[1]] = [x[2], "№ " + x[1] if x[1] else "", *(words.get(w, "") for w in x[3:])]
     lines = []
     for (title, second), rest in list(out.items())[:most]:
         if country == "UK":
@@ -195,6 +252,26 @@ INFO = {
   Напишите мне название, я проверю.
 - Если заявка агентства ещё рассматривается, отправлять людей на работу ему пока нельзя.
 - Компанию можно найти на https://www.brreg.no""",
+    "CZ": """Чехия
+- Агентство должно быть в реестре Министерства труда. Напишите мне название, я проверю.
+  Сам реестр здесь https://mpsv.gov.cz/hledani-agentur-prace
+- За поиск работы агентство не может брать деньги с вас. Вычитать их из зарплаты тоже нельзя.
+- Для работы дольше трёх месяцев нужна карта работника, zaměstnanecká karta.""",
+    "LT": """Литва
+- Отправлять работников в другие фирмы может только компания из списка инспекции труда VDI.
+  Напишите мне название, я проверю. Сам список здесь https://www.vdi.lt/Forms/LD_imones.aspx
+- Для любой работы, кроме сезонной, нужен литовский вид на жительство, leidimas laikinai gyventi.
+  Пока его не выдали, работать нельзя.
+- С 1 ноября 2026 года его нельзя оформить на месте, если вы въехали в Литву по шенгенской визе.""",
+    "CN": """Китай
+- До поездки работодатель должен получить для вас разрешение, 外国人工作许可通知.
+  С ним вы оформляете рабочую визу Z.
+- По туристической или деловой визе работать нельзя. Штраф от 5000 до 20 000 юаней,
+  могут выслать и закрыть въезд.
+- Места для простых рабочих ограничены. Специалистам обычно нужны диплом и два года опыта.
+- У посредника должна быть лицензия 人力资源服务许可证. Брать с вас залог он не может.
+- Китайскую фирму можно найти на https://www.gsxt.gov.cn. За пределами Китая этот сайт
+  открывается не всегда.""",
 }
 SOURCE = {
     "TJ": "https://mehnat.tj",
@@ -205,6 +282,9 @@ SOURCE = {
     "UK": "https://www.gov.uk/guidance/seasonal-work-on-farms-guidance-for-workers",
     "PL": "закон о рынке труда от 20.03.2025, статья 321",
     "NO": "https://www.arbeidstilsynet.no/godkjenninger/godkjente-bemanningsforetak/",
+    "CZ": "закон 435/2004 о занятости, параграфы 58 и 89",
+    "LT": "https://vdi.lrv.lt/lt/laikinasis-idarbinimas/ и закон о положении иностранцев, статья 44",
+    "CN": "закон КНР о въезде и выезде, статьи 43, 62 и 80, и правила для агентств 2023 года, статьи 5 и 27",
 }
 INFO = {c: f"{text}\n\nПроверено {CHECKED}. Источник {SOURCE[c]}" for c, text in INFO.items()}
 
@@ -219,8 +299,8 @@ NOTE = """Важно:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("names", nargs="*", help="название компании или агентства")
-    p.add_argument("--country", help="NO, PL или UK (по умолчанию - все три)")
-    p.add_argument("--info", help="правила проверки: TJ, KR, RU, DE, AE, UK, PL, NO или all")
+    p.add_argument("--country", help="NO, PL, UK, CZ или LT (по умолчанию все)")
+    p.add_argument("--info", help="правила проверки: TJ, KR, RU, DE, AE, CN, UK, PL, NO, CZ, LT или all")
     a = p.parse_args()
 
     if a.info:

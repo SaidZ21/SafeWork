@@ -4,6 +4,7 @@ Telegram и модели подставные. Тест проходит все 
 служебные слова, пустые места в тексте, обрезанные надписи, кнопки, которые ничего не делают.
 Запуск: python tests/test_screens.py
 """
+import io
 import itertools
 import json
 import os
@@ -167,7 +168,9 @@ def troubles():
 ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW AS", "912345679", "Oslo", "Ikke godkjent"], ["WAIT CREW AS", "912345680", "Oslo", "Søknad under behandling"], ["ODD CREW AS", "912345681", "Oslo", "Ny status"]],
         "PL": [["OLDEN JOB SP. Z O.O.", "34180", "Gdańsk", "tak", ""], ["STOP JOB", "5", "Łódź", "tak", "zawieszona"], ["LOCAL JOB", "6", "Łódź", "nie", ""]],
         "UK": [["HOPS Labour Solutions Ltd", "Ross-on-Wye", "Seasonal Worker", "Temporary Worker (A rating)"], ["HOPS Labour Solutions Ltd", "Ross-on-Wye", "Skilled Worker", "Worker (A rating)"],
-               ["BIG ORANGE MEDIA LTD", "Reigate", "Skilled Worker", "Worker (A rating)"]]}
+               ["BIG ORANGE MEDIA LTD", "Reigate", "Skilled Worker", "Worker (A rating)"]],
+        "CZ": [["Práce Všem s.r.o.", "24269166", "", "valid"], ["Jan Novák", "", "", "valid"]],
+        "LT": [["UAB „Šiaulių Darbas“", "306010666", "", "listed"]]}
 
 
 REAL_LOAD = dict(registry.LOAD)
@@ -194,7 +197,7 @@ def agencies():
         bot._lang[chat] = lang
         return say(f"{lang} фирма {name} {[c for c, v in rows.items() if v is None]}", chat, text="/agency " + name)["text"]
     check("найдено", "🇵🇱 «Olden Job» есть в официальном реестре Польши\n- OLDEN JOB SP. Z O.O., Gdańsk, № 34180, работает с иностранцами" in ask("ru", "Olden Job"))
-    check("найдено: где ещё нет", "В реестрах Норвегии и Великобритании такого названия нет." in ask("ru", "Olden Job"))
+    check("найдено: где ещё нет", "В реестрах Норвегии, Великобритании, Чехии и Литвы такого названия нет." in ask("ru", "Olden Job"))
     check("найдено русскими буквами", "есть в официальном реестре Польши" in ask("ru", "олден джоб"))
     check("виды виз в одной строке", "HOPS Labour Solutions Ltd, Ross-on-Wye, даёт визы Seasonal Worker, Skilled Worker" in ask("ru", "HOPS Labour Solutions"))
     for name in ("Stop Job", "Bad Crew", "Wait Crew", "Odd Crew"):
@@ -202,14 +205,20 @@ def agencies():
     check("заявка рассматривается: так и сказано", "заявка ещё рассматривается" in ask("ru", "Wait Crew") and "баррасӣ мешавад" in ask("tj", "Wait Crew"))
     check("не работает с иностранцами", ask("ru", "Local Job").count("иностранцами") == 1 and "Гражданам Таджикистана оно не подходит" in ask("ru", "Local Job"))
     check("похожее - это не найдено", "Точного совпадения с «Orange» нет." in ask("ru", "Orange") and "есть похожие названия" in ask("ru", "Orange") and "есть в официальном" not in ask("ru", "Orange"))
+    text = ask("ru", "prace vsem")
+    check("Чехия: находим и без местных букв", "🇨🇿 «prace vsem» есть в официальном реестре Чехии\n- Práce Všem s.r.o., № 24269166, разрешение действует" in text, text)
+    text = ask("ru", "Jan Novak")
+    check("Чехия: без номера нет пустого места", "- Jan Novák, разрешение действует" in text, text)
+    text = ask("tj", "Siauliu Darbas UAB")
+    check("Литва: находим и без местных букв", "🇱🇹" in text and "№ 306010666, метавонад коргаронро ба ширкатҳои дигар фиристад" in text, text)
     text = ask("ru", "Дилшод Тревел")
-    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах Норвегии, Польши и Великобритании.") and "Минтруде" in text and "латиницей" in text, text)
+    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах Норвегии, Польши, Великобритании, Чехии и Литвы.") and "Минтруде" in text and "латиницей" in text, text)
     text = ask("ru", "Nobody", NO=None, PL=None)
-    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в официальном реестре Великобритании.\n\nРеестры Норвегии и Польши сейчас не отвечают"), text)
+    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в реестрах Великобритании, Чехии и Литвы.\n\nРеестры Норвегии и Польши сейчас не отвечают"), text)
     check("не ответил: даём ссылки, где искать самому", all(bot.registry.PAGE[c] in text for c in ("NO", "PL")) and bot.registry.PAGE["UK"] not in text and "Godkjent" in text, text)
     text = ask("ru", "Olden Job", NO=None)
     check("уже нашли в другой стране: лишних ссылок нет", "Реестр Норвегии сейчас не отвечает" in text and "https://" not in text, text)
-    text = ask("tj", "Nobody", NO=None, PL=None, UK=None)
+    text = ask("tj", "Nobody", NO=None, PL=None, UK=None, CZ=None, LT=None)
     check("не ответил ни один", "ҳоло ҷавоб намедиҳанд" in text and "нест." not in text and all(x in text for x in bot.registry.PAGE.values()), text)
 
     registers()
@@ -241,7 +250,7 @@ def agencies():
     try:
         bot.stats.day = lambda shift=0: "2026-12-24"
         ask("ru", "Olden Job")
-        check("копии сохранены", {k for k in base if k.count(":") == 2} == {"sw:reg:NO", "sw:reg:PL"}, list(base))
+        check("копии сохранены", {k for k in base if k.count(":") == 2} == {"sw:reg:NO", "sw:reg:PL", "sw:reg:CZ", "sw:reg:LT"}, list(base))
         check("копия за сегодня: сайт не нужен", "есть в официальном реестре Польши" in ask("ru", "Olden Job", PL=None) and "копии" not in ask("ru", "Olden Job", PL=None))
         bot.stats.day = lambda shift=0: "2027-01-10"
         text = ask("ru", "Olden Job", PL=None)
@@ -261,7 +270,7 @@ def agencies():
             sent.clear()
             lines = bot.refresh_registries()
             told.append([p["text"] for p in sent])
-            check(f"обновление {date}: два реестра скачаны, один молчит", [("записей" in x) for x in lines] == [True, False, True], lines)
+            check(f"обновление {date}: два реестра скачаны, один молчит", [("записей" in x) for x in lines] == [True, False, True, True, True], lines)
         check("владельцу написали один раз, на третий день", [len(t) for t in told] == [0, 0, 0, 1, 0], told)
         check("обновлять чаще раза в час нельзя", bot.refresh_registries() == ["Реестры уже проверялись меньше часа назад."])
         check("статистика: даты реестров", "🇳🇴 скачан 05.02.2027" in bot.stats.report(77) and "🇵🇱 ещё не скачан, не отвечает с 01.02.2027" in bot.stats.report(77), bot.stats.report(77))
@@ -299,7 +308,8 @@ STORIES = {
 LANDS = {"Работа в Лаосе. Учитель английского языка в школе": None, "Омӯзгори забони англисӣ": None, "нужен корейский язык": None, "забони кореягӣ лозим": None,
          "Звонить Герман Петрович": None, "забони олмонӣ": None, "выполнять указания мастера": None, "Норвежский язык не нужен": None,
          "ферма в Англии": "UK", "Ба Англия": "UK", "Сезонка в Великобритании": "UK", "завод в Корее": "KR", "Ба Кореяи Ҷанубӣ": "KR", "Казань, пекарь": "RU", "работа в Германии": "DE",
-         "Ба Олмон": "DE", "рыбзавод, Норвегия": "NO", "Дар Норвежа": "NO", "склад в Польше": "PL", "Ба Полша": "PL", "отель, Дубай": "AE"}
+         "Ба Олмон": "DE", "завод в Чехии": "CZ", "Прага, склад": "CZ", "Ба Чехия": "CZ", "склад в Литве": "LT", "Вильнюс, водитель": "LT", "завод в Китае": "CN", "Ба Чин": "CN", "магазин у метро Китай-город": None,
+         "ищем китаянку-переводчицу": None, "рыбзавод, Норвегия": "NO", "Дар Норвежа": "NO", "склад в Польше": "PL", "Ба Полша": "PL", "отель, Дубай": "AE"}
 NOT_YET = {"мы ещё не заплатили, просят 500 долларов": "ПУЛ", "я не заплатил им, что делать": None, "я ещё не отправил деньги": None, "фирмы заплатили за билет": None,
            "я не отправил им паспорт": None, "я пока не перевёл 300 долларов": None, "мы уже заплатили агентству": "ОБМАНУЛИ", "я вчера перевёл им 300 долларов": "ОБМАНУЛИ",
            "я отправил им паспорт": "ПАСПОРТ", "хозяин нам не заплатил": "ЗАРПЛАТА"}
@@ -391,7 +401,7 @@ def confirmed():
     """Кадровое агентство без записи в реестре зелёным не бывает. Завода это не касается: в реестре агентств его и не должно быть."""
     texts = {"ru": ("Кадровое агентство набирает людей на склад, 2500 евро в месяц, жильё, договор.", "Рыбзавод, прямой работодатель, без агентств. 2500 евро в месяц, жильё, договор."),
              "tj": ("Агентии кадрӣ барои анбор коргар мегирад. Моҳе 2500 евро, хобгоҳ ҳаст, шартнома.", "Ба заводи моҳӣ коргар лозим аст. Моҳе 2500 евро, хобгоҳ ҳаст, шартнома.")}
-    known = {"PL": "Olden Job", "NO": "Nord Crew"}
+    known = {"PL": "Olden Job", "NO": "Nord Crew", "CZ": "Práce Všem"}
     for lang, country, verdict, down, found in itertools.product(texts, known, bot.TITLES, (False, True), (False, True)):
         registers(**({country: None} if down else {}))
         name = known[country] if found else "Nobody"
@@ -416,7 +426,8 @@ def gaps():
                                                                                                                 "forretningsadresse": None}]}
     poland = {"lista": [{"nazwaAgencji": None}, {"nazwaAgencji": "Pusta"}, {"nazwaAgencji": "Praca", "nrWRejestrze": 5, "miejscowosc": None}]}
     try:
-        for country, data, names in (("NO", norway, ["Tom AS", "Nord AS"]), ("PL", poland, ["Pusta", "Praca"])):
+        czechia = {"polozky": [{"nazev": None, "povoleni": []}, {"nazev": "Stará", "povoleni": [{"platnostDo": "2020-01-01"}]}, {"nazev": "Nová", "ico": None, "povoleni": [{"platnostDo": None}]}]}
+        for country, data, names in (("NO", norway, ["Tom AS", "Nord AS"]), ("PL", poland, ["Pusta", "Praca"]), ("CZ", czechia, ["Nová"])):
             registry.get = lambda *a, data=data, **k: json.dumps(data).encode()
             real[country].cache_clear()
             rows = real[country]()[1]
@@ -426,6 +437,51 @@ def gaps():
             real[country].cache_clear()
     finally:
         registry.get = was
+
+
+def lithuania():
+    """Литовский список разбит на страницы: программа листает их и проверяет, что собрала всё."""
+    def page(number, last, total, names):
+        rows = "".join(f'<tr class="rgRow"><td>Vilniaus</td><td>30{n}</td><td>{n}</td><td>g. 1</td></tr>' for n in names)
+        links = "".join(f'<a href="javascript:__doPostBack(&#39;go{n}&#39;,&#39;&#39;)"><span>{n}</span></a>' for n in range(1, last + 1))
+        return f'<input type="hidden" name="__VIEWSTATE" id="x" value="v{number}" />{rows}{links} Puslapis {number} iš {last}, viso įrašų {total}'
+    asked = []
+
+    class Site:
+        addheaders = []
+
+        def open(self, url, data=None, timeout=0):
+            asked.append((data or b"").decode())
+            return io.BytesIO(answers[len(asked) - 1].encode())
+    was, registry.urllib.request.build_opener = registry.urllib.request.build_opener, lambda *a: Site()
+    load = REAL_LOAD["LT"]
+    try:
+        answers = [page(1, 2, 3, ["UAB „A“", "&quot;UAB „B“&quot;"]), page(2, 2, 3, ["MB C"])]
+        load.cache_clear()
+        rows = load(pause=0)[1]
+        check("Литва: собраны обе страницы", [x[0] for x in rows] == ["UAB „A“", "UAB „B“", "MB C"], rows)
+        check("Литва: вторая страница открыта кнопкой", "__VIEWSTATE=v1" in asked[1] and "__EVENTTARGET=go2" in asked[1], asked)
+        for name, broken in (("не хватает строк", [page(1, 1, 9, ["UAB „A“"])]), ("страница не перелистнулась", [page(1, 2, 3, ["A"]), page(1, 2, 3, ["A"])])):
+            answers = broken
+            asked.clear()
+            load.cache_clear()
+            try:
+                load(pause=0)
+                failed = False
+            except OSError:
+                failed = True
+            check(f"Литва: {name} - это сбой, а не готовый список", failed)
+    finally:
+        registry.urllib.request.build_opener = was
+        load.cache_clear()
+    registers()
+    calls, slow = [], bot.registry.LOAD["LT"]
+    bot.registry.LOAD["LT"] = lambda: calls.append(1) or slow()
+    bot.registry.LOAD["LT"].cache_clear = lambda: None
+    bot.SLOW = ("LT",)
+    check("Литва: пока копии нет, человек не ждёт минуту", bot.registry_rows("LT")[1] is None and not calls)
+    bot.SLOW = ()
+    registers()
 
 
 def over_limit():
@@ -540,10 +596,11 @@ def meaning():
 
 def main():
     bot.telegram = telegram
+    bot.SLOW = ()  # подставной реестр отвечает сразу; отдельно это проверяет lithuania()
     bot.stats.count = bot.stats.vote = lambda *a, **k: None
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, confirmed, gaps, over_limit, models, meaning):
+        for part in (twins, menus, verdicts, troubles, agencies, lengths, no_models, confirmed, gaps, lithuania, over_limit, models, meaning):
             part()
     finally:
         sys.stderr = log
