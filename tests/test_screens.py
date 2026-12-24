@@ -578,7 +578,7 @@ def meaning():
         text = say(f"{lang} зелёный, работодатель {agency}", text=AD[lang])["text"]
         texts = tj if lang == "tj" else bot
         check(f"{lang} зелёный, работодатель {agency}: совет подходит", (texts.ADVICE_NOBODY in text, texts.ADVICE["Нормально"] in text) == (agency == "нет", agency != "нет"), text)
-        check(f"{lang} зелёный, работодатель {agency}: без повтора", lang == "tj" or ("кто работодатель" in text) == (agency != "нет"), text)
+        check(f"{lang} зелёный, работодатель {agency}: без повтора", lang == "tj" or ("Кто работодатель" in text) == (agency != "нет"), text)
     for raw, want in (("08:56 1 92 < 3 Менеджер по закупкам", "«Менеджер"), ("9:41 LTE 100% Повар в Дубай, жильё", "«Повар"), ("10:00-19:00 график, склад в Казани", "«10:00-19:00"), ("3 повара в Дубай, жильё есть", "«3 повара")):
         bot.read_photo = lambda photo, raw=raw: raw + ", договор, оклад 80 000 руб в месяц, ищем с опытом работы, график 5/2, звоните"
         check(f"фото: часы и заряд не видны: {raw[:20]}", want in say("часы на фото", photo=[{"file_id": "1"}])["text"])

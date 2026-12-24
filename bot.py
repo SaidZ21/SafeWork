@@ -688,6 +688,12 @@ def answer_codes(answer, reasons):
 CODE = re.compile(r"\b(" + "|".join(tj.SIGNS) + r")\b")  # служебные метки причин, модель иногда вставляет их в объяснение
 
 
+def item(reason):
+    """Строка списка. Модель пишет причины то с большой буквы, то с маленькой, то с точкой."""
+    reason = re.sub(r"(?<!\.)\.$", "", reason.strip())
+    return "- " + reason[:1].upper() + reason[1:]
+
+
 def check_ad(ad):
     try:
         answer = judge(ad)
@@ -717,9 +723,9 @@ def check_ad(ad):
                and (agency or not re.search("работодател|нанима|компани", r, re.I))]  # про это скажет сам совет
         reasons = [r for r in reasons if not r.lower().startswith("уточн")]
     if reasons:
-        blocks.append(SUBTITLES[verdict] + "\n" + "\n".join("- " + r for r in reasons[:5]))
+        blocks.append(SUBTITLES[verdict] + "\n" + "\n".join(map(item, reasons[:5])))
     if ask:
-        blocks.append(BEFORE + "\n" + "\n".join("- " + re.sub(r"^уточн\w+,?\s*", "", r, flags=re.I) for r in ask))
+        blocks.append(BEFORE + "\n" + "\n".join(item(re.sub(r"^уточн\w+,?\s*", "", r, flags=re.I)) for r in ask))
     if unknown:
         blocks.append(UNCONFIRMED)
     if agency and country in registry.AUTO:
