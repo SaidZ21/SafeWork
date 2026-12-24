@@ -104,7 +104,7 @@ COUNTRIES = keyboard(*[_names[i:i + 3] for i in range(0, len(_names), 3)], [BTN_
 _names_tj = list(tj.COUNTRY_NAMES.values())
 COUNTRIES_TJ = keyboard(*[_names_tj[i:i + 3] for i in range(0, len(_names_tj), 3)], [tj.BTN["back"]])
 CODE_BY_NAME = {n.lower(): c for c, n in COUNTRY_NAMES.items()}
-CODE_BY_NAME_TJ = {n.lower(): c for c, n in tj.COUNTRY_NAMES.items()}
+CODE_BY_NAME_TJ = {n.lower(): c for c, n in tj.COUNTRY_NAMES.items()} | {"норвежа": "NO"}  # так называлась старая кнопка, она ещё могла остаться у людей
 
 CHAT = """Ты - SafeWork, Telegram-бот, который помогает гражданам Таджикистана не попасться на обман при поиске работы за рубежом. Ты программа, не человек, и не скрываешь этого.
 
