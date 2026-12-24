@@ -510,6 +510,8 @@ REPORT = {
     "none1": "«{name}» нет в официальном реестре {of}.", "none": "«{name}» нет в реестрах {of}.",
     "also1": "В реестре {of} такого названия нет.", "also": "В реестрах {of} такого названия нет.",
     "down1": "Реестр {of} сейчас не отвечает, проверить «{name}» там не удалось.", "down": "Реестры {of} сейчас не отвечают, проверить «{name}» там не удалось.",
+    "self": "Поищите название здесь",
+    "self_no": "В Норвегии у агентства должен стоять статус Godkjent, это значит «одобрено».",
     "old": "Реестр {of} сейчас не отвечает, я искал по копии от {date}.",
     "stopped": "Это агентство сейчас не имеет права отправлять людей на работу.",
     "foreigners": "Гражданам Таджикистана оно не подходит.",
@@ -557,7 +559,8 @@ def registry_report(name, countries, tajik=False, brief=False):
     if none and (exact or similar):
         blocks.append(one_or_many("also", none))
     if down:
-        blocks.append(one_or_many("down", down))
+        links = "\n".join([say["self"], *(f"{FLAGS[c]} {registry.PAGE[c]}" for c in down), *([say["self_no"]] if "NO" in down else [])])
+        blocks.append(one_or_many("down", down) + ("" if exact else "\n" + links))
     blocks += [say["old"].format(of=names[c], date=".".join(reversed(date.split("-")))) for c, _, _, date, _ in results if date]
     if exact or similar:
         blocks += [] if exact and brief else [say["same" if exact else "other"]]

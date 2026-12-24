@@ -199,8 +199,11 @@ def agencies():
     check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах Норвегии, Польши и Великобритании.") and "Минтруде" in text and "латиницей" in text, text)
     text = ask("ru", "Nobody", NO=None, PL=None)
     check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в официальном реестре Великобритании.\n\nРеестры Норвегии и Польши сейчас не отвечают"), text)
+    check("не ответил: даём ссылки, где искать самому", all(bot.registry.PAGE[c] in text for c in ("NO", "PL")) and bot.registry.PAGE["UK"] not in text and "Godkjent" in text, text)
+    text = ask("ru", "Olden Job", NO=None)
+    check("уже нашли в другой стране: лишних ссылок нет", "Реестр Норвегии сейчас не отвечает" in text and "https://" not in text, text)
     text = ask("tj", "Nobody", NO=None, PL=None, UK=None)
-    check("не ответил ни один", "ҳоло ҷавоб намедиҳанд" in text and "нест." not in text, text)
+    check("не ответил ни один", "ҳоло ҷавоб намедиҳанд" in text and "нест." not in text and all(x in text for x in bot.registry.PAGE.values()), text)
 
     registers()
     for lang, country, agency in itertools.product(("ru", "tj"), ("NO", "PL"), ("Bad Crew", "Wait Crew", "Odd Crew", "Stop Job", "Local Job", "Nord Crew", "Olden Job")):

@@ -93,6 +93,9 @@ def load_uk():
         [x["Organisation Name"].strip(), x["Town/City"].strip(), x["Route"].strip(), x["Type & Rating"].strip()] for x in rows]
 
 
+# Страницы, где человек может поискать сам, если реестр не ответил боту
+PAGE = {"NO": "https://www.arbeidstilsynet.no/bemanningsvirksomhet/", "PL": "https://stor.praca.gov.pl/portal/#/kraz",
+        "UK": "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers"}
 LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk}
 AUTO = list(LOAD)
 
