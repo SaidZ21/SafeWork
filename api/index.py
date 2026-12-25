@@ -57,9 +57,14 @@ class handler(BaseHTTPRequestHandler):
         given = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if not os.environ.get("TELEGRAM_TOKEN") or not hmac.compare_digest(given.encode(), secret().encode()):
             return self.answer(403, "нет доступа")
+        album = False
         try:
             update = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             message = update.get("message") or {}
+            album = bot.in_album(message)
+            if album:  # сообщения одного чата Telegram отдаёт по очереди: следующее фото придёт только после ответа на это
+                self.answer(200, "ok")
+                self.wfile.flush()
             if update["update_id"] not in _seen:
                 _seen.append(update["update_id"])
                 if message.get("chat", {}).get("type") == "private":
@@ -68,4 +73,5 @@ class handler(BaseHTTPRequestHandler):
                     bot.press(update["callback_query"])
         except (ValueError, KeyError, AttributeError) as e:
             print(f"непонятный запрос: {e.__class__.__name__}", file=sys.stderr)
-        self.answer(200, "ok")
+        if not album:
+            self.answer(200, "ok")

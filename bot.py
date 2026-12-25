@@ -857,6 +857,15 @@ READ_PHOTO = """Перепиши весь текст с этой картинк�
 # верх экрана на скриншоте: «08:56 1 92 < 3»
 CLOCK = re.compile(r"^\W*\d{1,2}:\d{2}(?!\s*[-–—]\s*\d)(?:[\W_]*(?:\d{1,3}%?(?!\s\d{3}\b)|LTE|[345]G|Wi-?Fi|VPN)(?=\W))*\W*", re.I)
 PHOTO = "Прочитал на фото\n«{text}»"
+ALBUM = "Прочитал {n} фото как одно объявление. Если это разные вакансии, пришлите их по одной.\n«{text}»"
+ALBUM_NOTES = {  # что не так с отдельными фото альбома, {n} - их номера
+    "document": "Фото {n} похоже на личный документ. Не присылайте паспорт и карты ни мне, ни незнакомым людям. Удалите его из чата.",
+    "bad": "Фото {n} прочитать не получилось, поэтому проверка неполная. Пришлите его ещё раз или текстом.",
+    "empty": "На фото {n} не нашёл текста. Если он там есть, пришлите снимок почётче.",
+    "long": "Текста очень много, поэтому проверил только начало. Остальное пришлите отдельно.",
+}
+ALBUM_QUIET, ALBUM_WAIT = 2.5, 15  # сколько секунд ждать следующее фото альбома и сколько всего
+MAX_ALBUM_TEXT = 15000
 NOT_OPENED = "Файлы и видео я не открываю, поэтому ответил только по тексту сообщения."
 PHOTO_ERRORS = {
     "empty": "Не нашёл на фото текста. Пришлите снимок почётче или текст объявления.",
@@ -920,20 +929,64 @@ def read_photo(photo):
     return text[:links.MAX_TEXT]
 
 
-def reply_to_photo(photo, caption, chat_id):
+def collect_album(chat_id, group, item):
+    """Собирает альбом. Первое фото ждёт остальные и отвечает за всех, остальные получают None."""
+    place = stats.album_add(chat_id, group, item)
+    if place is None:  # база не ответила: проверяем фото само по себе
+        return [item]
+    if place != 1:
+        return None
+    telegram("sendChatAction", chat_id=chat_id, action="typing")
+    size, began = 1, time.time()
+    changed = began
+    while size < 10 and time.time() - changed < ALBUM_QUIET and time.time() - began < ALBUM_WAIT:
+        time.sleep(ALBUM_QUIET / 5)
+        now = stats.album_size(chat_id, group)
+        if now > size:
+            size, changed = now, time.time()
+    return stats.album_take(chat_id, group)
+
+
+def read_photos(photos):
+    """Для каждого фото (текст, None) или (None, что не так)."""
+    def one(photo):
+        try:
+            return read_photo(photo), None
+        except PhotoError as e:
+            return None, e.code
+    if len(photos) == 1:
+        return [one(photos[0])]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(one, photos))
+
+
+def album_notes(read, cut, words):
+    """Строки о фото, которые не вошли в проверку: человек должен знать, что оценка не по всему объявлению."""
+    found = {}
+    for n, (_, code) in enumerate(read, 1):
+        if code:
+            found.setdefault("bad" if code == "big" else code, []).append(str(n))
+    return "".join("\n\n" + words[code].format(n=", ".join(found[code])) for code in words if code in found) + ("\n\n" + words["long"] if cut else "")
+
+
+def reply_to_photos(photos, caption, chat_id):
+    """Ответ на одно фото или на альбом: несколько скриншотов читаются как одно объявление."""
     tajik = speaks_tajik(caption, chat_id)
     if in_trouble(caption):  # помощь важнее картинки и лимита
         return (talk_tj if tajik else talk)(caption, chat_id), MAIN_TJ if tajik else MAIN
-    if not allowed(chat_id):
+    if not all([allowed(chat_id) for _ in photos]):  # каждое фото - отдельный запрос к модели
         return (tj.TOO_MANY, MAIN_TJ) if tajik else (TOO_MANY, MAIN)
     telegram("sendChatAction", chat_id=chat_id, action="typing")
-    try:
-        text = read_photo(photo)
-    except PhotoError as e:
-        if len(caption) > 20 and e.code != "document":  # картинка могла быть просто украшением к тексту
+    read = read_photos(photos)
+    texts = [text for text, _ in read if text]
+    if not texts:
+        code = next(c for c in ("document", "bad", "big", "empty") if c in [code for _, code in read])
+        if len(caption) > 20 and code != "document":  # картинка могла быть просто украшением к тексту
             answer, _ = answer_text(caption, chat_id, tajik)
             return answer, MAIN_TJ if tajik else MAIN
-        return (tj.PHOTO_ERRORS if tajik else PHOTO_ERRORS)[e.code], MAIN_TJ if tajik else MAIN
+        return (tj.PHOTO_ERRORS if tajik else PHOTO_ERRORS)[code], MAIN_TJ if tajik else MAIN
+    text = "\n\n".join(texts)
+    cut, text = len(text) > MAX_ALBUM_TEXT, text[:MAX_ALBUM_TEXT]
     tajik = tajik or is_tajik(text)
     full = (caption + "\n\n" if caption else "") + text
     if links.find_link(caption):
@@ -943,7 +996,10 @@ def reply_to_photo(photo, caption, chat_id):
     remember(chat_id, full, answer)
     seen = CLOCK.sub("", " ".join(hide_personal(text).split()))
     seen = seen[:120].rsplit(" ", 1)[0] + "…" if len(seen) > 120 else seen
-    return (tj.PHOTO if tajik else PHOTO).format(text=seen) + "\n\n" + answer, MAIN_TJ if tajik else MAIN
+    words = tj if tajik else sys.modules[__name__]
+    head = words.ALBUM.format(n=len(texts), text=seen) if len(texts) > 1 else words.PHOTO.format(text=seen)
+    notes = album_notes(read, cut, words.ALBUM_NOTES)
+    return head + notes + "\n\n" + answer, MAIN_TJ if tajik else MAIN
 
 
 # ---------- Договор в PDF ----------
@@ -1507,7 +1563,7 @@ def reply_to(text, chat_id, question=""):
     if text == BTN_BACK:
         return "Спрашивайте или пришлите объявление.", MAIN
     if text == BTN_CHECK:
-        return "Перешлите объявление, вставьте его текст, пришлите ссылку или фото. Чем он полнее, тем точнее проверка.", MAIN
+        return "Перешлите объявление, вставьте его текст, пришлите ссылку или фото. Чем он полнее, тем точнее проверка. Несколько скриншотов одной вакансии отправьте вместе.", MAIN
     if text == BTN_COUNTRY or (command == "/country" and not rest):
         return "Куда собираетесь? Выберите страну.", COUNTRIES
     code = CODE_BY_NAME.get(text.lower()) or (rest.upper() if command == "/country" else None)
@@ -1604,6 +1660,11 @@ def press(query):
         print(f"кнопка: {e}", file=sys.stderr)
 
 
+def in_album(message):
+    """Часть альбома, которую нужно проверять вместе с остальными. Договоры в PDF проверяются по одному."""
+    return bool(message.get("media_group_id")) and find_pdf(message) is None
+
+
 def handle(message):
     chat_id = message["chat"]["id"]
     text = (message.get("text") or message.get("caption") or "").strip()
@@ -1616,13 +1677,20 @@ def handle(message):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget
         question = (message.get("reply_to_message") or {}).get("text", "")
         photo, pdf = find_photo(message), find_pdf(message) if pdf_ready() else None
-        answer, markup = reply_to_contract(pdf, text, chat_id, message.get("message_id")) if pdf else reply_to_photo(photo, text, chat_id) if photo else reply_to(text, chat_id, question) if text else \
+        photos = [photo] if photo else []
+        if in_album(message):
+            album = collect_album(chat_id, message["media_group_id"], {"id": message.get("message_id", 0), "photo": photo, "text": hide_personal(text)})
+            if album is None:  # за весь альбом ответит его первое фото
+                return
+            photos = [item["photo"] for item in album if item["photo"]]
+            text = "\n".join(text if item["id"] == message.get("message_id", 0) else item["text"] for item in album if item["text"])
+        answer, markup = reply_to_contract(pdf, text, chat_id, message.get("message_id")) if pdf else reply_to_photos(photos, text, chat_id) if photos else reply_to(text, chat_id, question) if text else \
             ("Я читаю текст, ссылки и фото. Пришлите объявление одним из этих способов.\n\n" + tj.ONLY_TEXT, MAIN)
         if answer is None:
             return
         if _found.ad:
             answer = with_contract(answer, chat_id, message.get("message_id"), markup == MAIN_TJ)
-        if text and not photo and not pdf and any(message.get(k) for k in ("document", "video", "audio", "animation", "voice")):
+        if text and not photos and not pdf and any(message.get(k) for k in ("document", "video", "audio", "animation", "voice")):
             answer += "\n\n" + (tj.NOT_OPENED if markup == MAIN_TJ else NOT_OPENED)
     except Exception as e:
         # в журнал идёт только вид ошибки, без текста объявления

@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.request
 import zlib
@@ -145,6 +146,57 @@ def reserve(chat_id, message_id, what, per_person, per_day):
     except Exception as e:
         print(f"лимит {what}: {e.__class__.__name__}", file=sys.stderr)
         return "down"
+
+
+# Фото альбома приходят отдельными сообщениями. Здесь лежат их номера и подписи, пока бот собирает альбом, не дольше двух минут
+ALBUM_ADD = """if redis.call('SADD', KEYS[2], ARGV[1]) == 0 then return 0 end
+redis.call('EXPIRE', KEYS[2], 3600)
+local n = redis.call('RPUSH', KEYS[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], 120)
+return n"""
+ALBUM_TAKE = "local all = redis.call('LRANGE', KEYS[1], 0, -1) redis.call('DEL', KEYS[1]) return all"
+_albums, _albums_lock = {}, threading.Lock()  # то же самое в памяти, когда базы нет
+
+
+def album_add(chat_id, group, item):
+    """Каким по счёту легло фото: 1 - первое, 0 - это сообщение уже приходило. None, если база не ответила."""
+    key = f"sw:album:{fingerprint(chat_id)}:{group}"
+    if not database():
+        with _albums_lock:
+            seen, items = _albums.setdefault(key, (set(), []))
+            if item["id"] in seen:
+                return 0
+            seen.add(item["id"])
+            items.append(item)
+            return len(items)
+    try:
+        return int(run([["EVAL", ALBUM_ADD, "2", key, key + ":seen", str(item["id"]), json.dumps(item, ensure_ascii=False)]])[0])
+    except Exception as e:
+        print(f"альбом: {e.__class__.__name__}", file=sys.stderr)
+        return None
+
+
+def album_size(chat_id, group):
+    key = f"sw:album:{fingerprint(chat_id)}:{group}"
+    if not database():
+        return len(_albums[key][1])
+    try:
+        return int(run([["LLEN", key]])[0])
+    except Exception:
+        return 0
+
+
+def album_take(chat_id, group):
+    """Все собранные фото по порядку. После этого альбом пуст, и опоздавшее фото проверится само по себе."""
+    key = f"sw:album:{fingerprint(chat_id)}:{group}"
+    if not database():
+        with _albums_lock:
+            found, _albums[key][1][:] = list(_albums[key][1]), []
+            for old in list(_albums)[:-200]:
+                del _albums[old]
+    else:
+        found = [json.loads(x) for x in run([["EVAL", ALBUM_TAKE, "1", key]])[0]]
+    return sorted(found, key=lambda item: item["id"])
 
 
 def count(chat_id, answer, linked=False, contract=False):
