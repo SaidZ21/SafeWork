@@ -6,6 +6,7 @@ import io
 import itertools
 import json
 import os
+import re
 import sys
 import zlib
 from pathlib import Path
@@ -91,6 +92,22 @@ def parsing():
         text = contract.report(contract.parse(answer(risks=[(code, "дословная цитата из договора")])), words)
         check(f"{code}: цвет, пояснение, цитата", text.startswith(words["red" if code in contract.RED else "yellow"])
               and words["codes"][code] in text and "«дословная цитата из договора» (" in text and (words["stop"] in text) == (code in contract.RED and code != "ВОЕННЫЙ"), text)
+    text = contract.report(contract.parse(answer(МЕСТО="г. Екатеринбург, Россия")))
+    check("сокращение остаётся с маленькой буквы, остальное с большой", "Место: г. Екатеринбург" in text and "Работа: Сварщик" in text, text)
+    rules = (bot.HERE / "prompt_contract.md").read_text(encoding="utf-8")
+    check("каждое слово объяснено модели", all(f"\n- {code} — " in rules for code in contract.RED + contract.YELLOW))
+    # закон показываем только к трудовому договору и только той страны, где человек будет работать
+    for country, law in contract.WORDS["law"].items():
+        same = tj.CONTRACT["law"][country]
+        check(f"{country}: на двух языках одни и те же статьи", law.keys() == same.keys() and all(re.findall(r"\d+", law[c])[-1] == re.findall(r"\d+", same[c])[-1] for c in law))
+        for code, words in itertools.product(law, (contract.WORDS, tj.CONTRACT)):
+            text = contract.report(contract.parse(answer(risks=[(code, "дословная цитата из договора")], country=country)), words)
+            check(f"{country}, {code}: рядом закон", f"). {words['law'][country][code]}\n" in text + "\n", text)
+        both = contract.report(contract.parse(answer(risks=[("ШТРАФ", "за уход 1000 рублей"), ("УХОД", "уйти раньше срока нельзя")], country=country)))
+        check(f"{country}: одна статья один раз", both.count(law["УХОД"]) == 1, both)
+        check(f"{country}: к договору услуг трудовой кодекс не подходит", "По закону" not in contract.report(contract.parse(answer("УСЛУГИ", risks=[("ВЗЫСКАНИЕ", "за опоздание 500 рублей")], country=country))))
+    for country in ("NO", "НЕТ"):
+        check(f"{country}: чужой закон не показываем", "По закону" not in contract.report(contract.parse(answer(risks=[("ВЗЫСКАНИЕ", "за опоздание 500 крон")], country=country))))
     for words in (contract.WORDS, tj.CONTRACT):
         text = contract.report(contract.parse(answer(ЗАРПЛАТА="НЕТ", СРОК="НЕТ")), words)
         check("нет зарплаты и срока", text.startswith(words["yellow"]) and words["names"]["ЗАРПЛАТА"].lower() + ", " + words["names"]["СРОК"].lower() in text, text)
