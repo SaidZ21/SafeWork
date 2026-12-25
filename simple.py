@@ -31,17 +31,34 @@ SIGNS = [
     ("центры", r"(?:оператор\w*|крипт\w*|чат\w*|колл-?\s?центр\w*|онлайн-?\s?казино)[^.\n]{0,80}(?:мьянм|мянма|камбодж|лаос)\w*|(?:мьянм|мянма|камбодж|лаос)\w*[^.\n]{0,80}(?:оператор|крипт|чат\b|колл-?\s?центр|онлайн-?\s?казино)\w*"),
     ("задания", r"(?:ставить|ставь|ставите|за)\s+лайк\w*|лайк\s+мемон\w*|пополни\w*\s+баланс\w*|балансро\s+пур|задани\w+\s+(?:за\s+деньги|с\s+телефона)|(?:писать|за)\s+отзыв\w*"),
 ]
-SIGNS = [(code, re.compile(words, re.I)) for code, words in SIGNS]
+# то же на английском: вакансии из Дубая, Катара или Англии часто присылают на нём
+SUM = r"(?:[$€£]\s?\d[\d.,]*|\d[\d .,]*\s*(?:euros?|dollars?|pounds?|usd|eur|gbp|aed|qar|pln|\$|€|£))"
+FEE = r"(?:visa|processing|registration|application|agency|recruitment|training|documents?|service|admin\w*|placement|security|work\s+permit)\s+(?:processing\s+)?(?:fees?|charges?|deposits?|costs?)"
+SIGNS_EN = {
+    "деньги": rf"\b{FEE}\b[^.\n]{{0,25}}{SUM}|{SUM}[^.\n]{{0,20}}\b{FEE}\b|\b(?:pay|paid|payment|transfer|send)\s+(?:\w+\s+){{0,4}}(?:in\s+advance|up\s?front|before\s+(?:arrival|departure|travel))\b"
+              r"|\b(?:advance|up\s?front)\s+(?:payment|fee)\b|\bprepayment\b|\bdeposit\s+(?:is\s+)?(?:required|needed)\b",
+    "вычет": r"\b(?:deduct\w*|taken|withheld)\s+(?:\w+\s+){0,3}from\s+(?:(?:your|the|first|monthly)\s+){0,3}(?:salary|wages?|pay)\b",
+    "запрет": r"\bafter\s+deportation\b|\b(?:remove|lift|cancel|solve)\s+(?:\w+\s+){0,2}(?:entry\s+)?bans?\b|\bcross\s+(?:the\s+)?border\s+without\b",
+    "вложения": r"\binvest\s+(?:your\s+own|from\s+\$?\d)|\byour\s+own\s+(?:funds|money|capital)\b",
+    "анкеты": r"\bescorts?\b|\bdating\s+(?:site|app|platform|operator|chat)\w*|\bhostess\w*[^.\n]{0,60}\b(?:vip|drinks?|karaoke)\b",
+    "курьер": r"\b(?:collect|pick\s+up)\s+(?:\w+\s+){0,2}(?:cash|envelopes?|money)\b|\b(?:use|open|provide)\s+(?:your|a)\s+(?:own\s+)?bank\s+(?:account|card)\b",
+    "армия": r"\bmilitary\s+(?:contract|service)\b|\bministry\s+of\s+defen[cs]e\b|\bcombat\s+zone\b",
+    "центры": r"\b(?:crypto\w*|chat|customer\s+(?:service|support)|call\s+cent(?:er|re)|online\s+(?:casino|gaming)|typing|typist)\b[^.\n]{0,80}\b(?:myanmar|cambodia|laos|golden\s+triangle|mae\s+sot|sihanoukville)\b"
+              r"|\b(?:myanmar|cambodia|laos|golden\s+triangle|mae\s+sot|sihanoukville)\b[^.\n]{0,80}\b(?:crypto\w*|chat|customer\s+(?:service|support)|call\s+cent(?:er|re)|online\s+(?:casino|gaming)|typing|typist)\b",
+    "задания": r"\b(?:like|rate|review)\s+(?:\w+\s+){0,2}(?:videos?|posts?|hotels?|products?|pages?)\b[^.\n]{0,60}(?:\$|\bearn|\bpaid|\bper\s+day)|\b(?:top\s?up|recharge)\s+(?:your\s+)?(?:balance|account|wallet)\b",
+}
+SIGNS = [(code, re.compile(words + "|" + SIGNS_EN[code], re.I)) for code, words in SIGNS]
 # «без предоплаты», «за визу не платите» - наоборот, хороший знак
-NOT_BEFORE = re.compile(r"(?:\bбез|\bне|\bнет|\bникак\w+|\bбе|бесплатн\w+|\b0)\s*(?:\w+\s+){0,3}$", re.I)
-NOT_AFTER = re.compile(r"^\W*(?:не\s+(?:треб|нуж|бер|прос|взим)|нет\b|бесплатн|отсутств|лозим\s+нест|намепурс)", re.I)
+NOT_BEFORE = re.compile(r"(?:\bбез|\bне|\bнет|\bникак\w+|\bбе|бесплатн\w+|\b0|\bno|\bnot|\bnever|\bwithout|\bfree|\bzero|n['’]t)\s*(?:\w+\s+){0,3}$", re.I)
+NOT_AFTER = re.compile(r"^\W*(?:не\s+(?:треб|нуж|бер|прос|взим)|нет\b|бесплатн|отсутств|лозим\s+нест|намепурс|(?:is\s+|are\s+)?not\s+(?:required|needed|charged)|(?:is|are)\s+(?:free|covered|included|paid\s+by)\b)", re.I)
 # платит сам работодатель или речь о зарплате: «компания возмещает 400 евро за визу», «предоплата 50% зарплаты»
 THEY_PAY = re.compile(r"(?:работодател|компани|фирм|завод|корфармо|ширкат|\bмы\b)\w*\s+(?:\S+\s+){0,5}(?:оплат|оплач|возмещ|возврат|верн[её]т|компенс|плат|покры|бер[её]т|медиҳ|пардохт)\w*"
                       r"|(?:оплачива|возмеща|компенсиру|выплачива|плати)(?:ем|ет|ют)\b(?!\s+(?:кандидат|соискател|работник|самостоятельно|сам))|(?:оплачива|возмеща|компенсиру)ется\s+(?:компани|работодател|фирм)\w*"
-                      r"|за\s+(?:наш\s+)?сч[её]т\s*(?:работодател|компани|фирм)?|компенсаци|возмещени|аз\s+ҳисоби\s+(?:корфармо|ширкат)|зарплат|\bаванс|\bзп\b|маош", re.I)
+                      r"|за\s+(?:наш\s+)?сч[её]т\s*(?:работодател|компани|фирм)?|компенсаци|возмещени|аз\s+ҳисоби\s+(?:корфармо|ширкат)|зарплат|\bаванс|\bзп\b|маош"
+                      r"|\b(?:employer|company|we)\s+(?:will\s+)?(?:pays?|covers?|provides?|reimburses?)\b|\b(?:paid|covered|reimbursed)\s+by\s+(?:the\s+|our\s+)?(?:employer|company)|\bfree\s+of\s+charge\b|\bsalar|\bwages?\b", re.I)
 
 
-TAX = re.compile(r"налог|ндфл|нетто|брутто|\d\s*%|андоз", re.I)  # «до вычета налогов» - обычное дело
+TAX = re.compile(r"налог|ндфл|нетто|брутто|\d\s*%|андоз|\btax", re.I)  # «до вычета налогов» - обычное дело
 # кадровое агентство, а не сам работодатель: по названию или по словам объявления
 AGENCY_NAME = re.compile(r"агентств|агентии|кадр|рекрут|аутсорс|аутстафф|bemanning|vikar|staffing|recruit|agencj|agency|outsourc|manpower|personnel|\bcrew\b|\bjobs?\b|\bhr\b", re.I)
 AGENCY_TEXT = re.compile(r"(?:кадров|рекрутингов)\w+\s+(?:агентств|компани|служб)\w*|(?<!без )(?<!не )\bагентств\w*|\bагентии\s+кадр\w*|\bаутсорсинг\w*|bemanningsforetak|agencja\s+pracy", re.I)
@@ -139,11 +156,41 @@ HELP = [  # что случилось с человеком, самое опас
         rf"(?:прос[ия]т|требуют|берут|хотят|мепурсанд|пурсид\w*)\s+(?:\w+\s+){{0,4}}(?:{MONEY}|деньги|предоплат\w*|пул)", rf"{MONEY}\s+(?:\w+\s+){{0,3}}(?:прос[ия]т|требуют|мепурсанд)",
         r"(?:платить|заплатить)\s+(?:ли\s+)?(?:\w+\s+){0,2}(?:вперёд|вперед|за\s+(?:виз|оформл|докум|приглаш))")),
 ]
-HELP = [(kind, re.compile("|".join(words), re.I)) for kind, words in HELP]
+# На английском пишут реже, но беду нельзя пропустить ни на каком языке. Везде есть «меня», «нас» или «мой»: в вакансиях этих слов нет.
+MINE = r"(?:my|our|his|her|(?:all\s+)?(?:of\s+)?our)"
+ONE = r"(?:me|us|him|her|them|my\s+\w+)"
+DOCS = r"(?:\w+\s+){0,2}(?:passports?|documents?|papers|phones?)\b"
+NOT = r"(?:\bnot|\bnever|\bcannot|n['’]?t|\brefus\w+\s+to)"
+THEY = r"(?<!\bi )(?<!\bwe )(?<!\bi have )(?<!\bwe have )(?<!\bi've )(?<!not )(?<!never )(?<!n't )(?<!n’t )"
+# «хотят оставить мой паспорт, это нормально?» и «а если не заплатят?» - это вопрос, а не беда: на него ответит модель
+SURE = r"(?:^|[.!?,\n])\s*(?!(?:can|could|may|might|should|would|will|do|does|is|are|if|what)\b)(?:(?!\bif\b)[^.!?\n])*?"
+NOW = r"(?<!\bto )(?<!\bwill )(?<!\bcan )(?<!\bmay )(?<!\bshould )(?<!\bwould )(?<!\bcould )(?<!\bmust )(?<!\bmight )"
+WAS = r"(?:(?:\s+(?:was|were|am|are|is|got|have\s+been|has\s+been))|['’](?:m|re|ve\s+been))"
+HELP_EN = {
+    "БЕДА": (
+        rf"{THEY}\b(?:took|taken|seized|confiscated|stole)\s+(?:away\s+)?{MINE}\s+{DOCS}", rf"{SURE}{THEY}{NOW}\b(?:takes|holds?|holding|keeps?|keeping)\s+(?:away\s+)?{MINE}\s+{DOCS}", rf"\b{MINE}\s+(?:passports?|documents?|phones?)\s+(?:was|were|has\s+been|have\s+been|is|are)\s+(?:taken|seized|confiscated|held|kept)\b",
+        rf"{NOT}\s+(?:give|return|hand)\w*\s+(?:{ONE}\s+)?(?:back\s+)?(?:{MINE}|the)\s+{DOCS}", rf"{NOT}\s+(?:let|letting|allow|allowing)\s+{ONE}\s+(?:to\s+)?(?:leave|go|out|exit|quit|call|return)\b",
+        rf"\b(?:i|we|he|she){WAS}\s+not\s+allowed\s+to\s+(?:leave|go|call|exit)\b", r"\b(?:i|we|he|she)\s+(?:can['’]?t|cannot|can\s+not)\s+(?:leave|escape|get\s+out|go\s+(?:out|home))\b(?!\s+(?:\w+\s+){0,2}(?:job|work|country|family|kids|children|until|before))",
+        rf"\block(?:ed|s)?\s+{ONE}\s+(?:in|up|inside)\b", rf"\b(?:i|we|he|she){WAS}\s+(?:\w+\s+)?(?:locked|beaten|threatened|kidnapped|trafficked|sold|trapped)\b", rf"\b(?:holding|hold|holds|keeping)\s+(?:me|us|him|her|my\s+(?:brother|son|sister|wife|husband|father|friend))\b",
+        rf"\b(?:hostages?|captive)\b|\bagainst\s+{MINE}\s+will\b|\blike\s+(?:a\s+)?slaves?\b", rf"\b(?:forc(?:e|es|ed|ing)|ma[kd]es?|making)\s+{ONE}\s+(?:to\s+)?(?:work|sign|pay|stay)\b", rf"\bthreat(?:en|ens|ened|ening)\s+(?:to\s+\w+\s+)?(?:{ONE}|{MINE})\b",
+        r"\b(?:beat|beats|beating|hit|hits|kicked|punched)\s+(?:up\s+)?(?:me|us|him|her|my\s+(?:brother|son|sister|wife|husband|father|friend))\b", rf"\bkill\s+(?:{ONE}|{MINE})\b|\bransom\b"),
+    "ЗАРПЛАТА": (
+        rf"{SURE}(?<!\bi )(?<!\bwe )\b(?:(?:did|do|does|has|have|will|would|is|are)\s+not|(?:did|do|does|has|have|is|are|would|wo)n['’]?t|never|refus\w+\s+to|stopped)\s+(?:\w+\s+){{0,2}}(?:pay|paying|paid)\s+(?:{ONE}|{MINE})\b",
+        r"\b(?:i|we|he|she)\s+(?:(?:was|were|am|are|is)\s+not|(?:was|were|are|is)n['’]?t)\s+(?:being\s+|getting\s+)?paid\b|\b(?:have|has|had)(?:\s+(?:not|never)|n['’]?t)\s+(?:been|got|gotten)\s+paid\b", rf"{NOT}\s+(?:\w+\s+)?(?:receiv\w+|got|get|gett\w+)\s+(?:{MINE}\s+|any\s+)(?:\w+\s+)?(?:salar\w+|wages?|pay)\b",
+        rf"\b(?:owes?|owed|owing)\s+{ONE}\b", rf"\bno\s+(?:salary|wages?|pay)\s+(?:for|since)\b|\b{MINE}\s+(?:salary|wages?)\s+(?:is|are|was|were|has\s+been)\s+(?:\w+\s+){{0,3}}(?:late|delayed|unpaid)\b"),
+    "ОБМАНУЛИ": (
+        rf"\b(?:i|we|he|she|my\s+\w+)(?:\s+(?:have|has|had|already)|['’]ve)*\s+(?:paid|sent|transferred|wired|gave)\s+(?:\w+\s+){{0,4}}(?:money|deposit|prepayment|fees?\b|{SUM})(?![^.!?\n]*\b(?:tickets?|exam|tax(?:es)?|embassy|consulate|rent|hostel)\b)",
+        rf"\b(?:scammed|cheated|tricked|robbed|deceived)\s+{ONE}\b|\b(?:i|we|he|she){WAS}\s+(?:scammed|cheated|tricked|robbed|deceived)\b", rf"{THEY}\b(?:took|stole)\s+{MINE}\s+(?:money|deposit)\b", r"\bblocked\s+(?:me|us)\b",
+        rf"{NOT}\s+(?:return|refund|give)\w*\s+(?:back\s+)?(?:me\s+|us\s+)?{MINE}\s+(?:money|deposit)\b"),
+    "ПАСПОРТ": (rf"\b(?:i|we|he|she|my\s+\w+)(?:\s+(?:have|has|had|already)|['’]ve)*\s+(?:sent|emailed|forwarded|uploaded|shared)\s+(?:\w+\s+){{0,6}}passports?\b",),
+    "ПУЛ": (rf"(?<!not )(?<!never )(?<!n't )(?<!n’t )\b(?:ask|asks|asked|asking|wants?|wanted|demands?|demanding|charge|charges|charging)\s+(?:me|us|him|her)?\s*(?:for\s+|to\s+(?:pay|send|transfer)\s+)?(?:\w+\s+){{0,3}}(?:money|deposit|prepayment|{SUM})",
+            r"\b(?:pay|send)\s+(?:\w+\s+){0,3}(?:up\s?front|in\s+advance)\b"),
+}
+HELP = [(kind, re.compile("|".join((*words, *HELP_EN[kind])), re.I)) for kind, words in HELP]
 
 
 ME = re.compile(r"(?<!пишите )(?<!ко )(?<!звоните )\b(?:я|меня|мне|мной|мой|моя|моего|моему|мою|мы|нас|нам|брат\w*|сын|сына|сыну|муж|мужа|мужу|отец|отца|отцу|сестр[аеуы]|дочь|жен[аеу]"
-                r"|ман|маро|моро|бародар\w*|писар\w*|шавҳар\w*|падар\w*)\b|\b(?:паспорт|маош|телефон)\w*(?:амро|ам)\b", re.I)
+                r"|ман|маро|моро|бародар\w*|писар\w*|шавҳар\w*|падар\w*|i|my)\b|\b(?:паспорт|маош|телефон)\w*(?:амро|ам)\b", re.I)
 
 
 def trouble(text):
@@ -155,10 +202,11 @@ def trouble(text):
 
 def refine(kind, text):
     """Модель различает только «беда» и «обманули». Не заплатили за работу и отправил паспорт - случаи отдельные, с другими советами."""
-    if kind == "БЕДА" and re.search(r"зарплат|\bзп\b|плат|деньг|денег|\bдолг|\bдолж|расч[её]т|маош|музд|\bпул", text, re.I) and \
-            not re.search(r"паспорт|документ|телефон|пус[кт]|удерж|держ[аи]т|угро|бь[её]т|бьют|избив|побо|заставл|запер|закрыл|рабств|уехать|уйти|силой|свобод|выкуп|гирифт|намегузор|маҷбур|зада", text, re.I):
+    if kind == "БЕДА" and re.search(r"зарплат|\bзп\b|плат|деньг|денег|\bдолг|\bдолж|расч[её]т|маош|музд|\bпул|\bpay|\bpaid|salary|wage|\bowe", text, re.I) and \
+            not re.search(r"паспорт|документ|телефон|пус[кт]|удерж|держ[аи]т|угро|бь[её]т|бьют|избив|побо|заставл|запер|закрыл|рабств|уехать|уйти|силой|свобод|выкуп|гирифт|намегузор|маҷбур|зада"
+                          r"|passport|document|phone|leave|lock|force|threat|beat|slave|hostage|let (?:me|us)|sold|captive|will\b", text, re.I):
         return "ЗАРПЛАТА"
-    if kind == "ОБМАНУЛИ" and re.search(ID + "|селфи", text, re.I) and not re.search(r"деньг|\bпул|плат|перев[её]|карт|корт|\d", text, re.I):
+    if kind == "ОБМАНУЛИ" and re.search(ID + "|селфи|passport|selfie", text, re.I) and not re.search(r"деньг|\bпул|плат|перев[её]|карт|корт|\d|money|\bpa(?:y|id)\b|\bcard|\bfee", text, re.I):
         return "ПАСПОРТ"
     return kind
 
@@ -178,9 +226,10 @@ def small_talk(text):
 
 
 # Название языка - это не страна: «учитель английского», «забони англисӣ», «нужен корейский»
-COUNTRIES = [("KR", r"\bкоре(?:я(?!г)|[йюеи](?!ск))|\bсеул"), ("RU", r"\bросси|\bрусия|\bрусси|\bмоскв|\bмаскав|\bпитер|петербург|\bказан[ьи]\b|\bпатент"), ("DE", r"\bгермани|\bолмон(?!ӣ)|\bберлин"),
-             ("AE", r"\bоаэ\b|\bдуба[йи]|\bэмират|\bаморот"), ("UK", r"\bангли(?!йск|с)|британ|\bлондон"), ("PL", r"\bпольш|\bполша|\bваршав"), ("CZ", r"\bчехи|\bпраг[аеиу]\b|\bбрно\b"), ("LT", r"\bлитв[аеуы]|\bвильнюс|\bкаунас"),
-             ("CN", r"\bкита(?:й|я|ю|е|ем)\b(?!-город)|\bпекин|\bшанха|\bгуанчжоу|\bшэньчжэн|\bчин\b|\bхитой"), ("NO", r"\bнорвег(?!\w*\s+язык)|\bнорвежа|\bосло\b")]
+COUNTRIES = [("KR", r"\bкоре(?:я(?!г)|[йюеи](?!ск))|\bсеул|\bkorea\b|\bseoul\b"), ("RU", r"\bросси|\bрусия|\bрусси|\bмоскв|\bмаскав|\bпитер|петербург|\bказан[ьи]\b|\bпатент|\brussia\b|\bmoscow\b"), ("DE", r"\bгермани|\bолмон(?!ӣ)|\bберлин|\bgermany\b|\bberlin\b"),
+             ("AE", r"\bоаэ\b|\bдуба[йи]|\bэмират|\bаморот|\buae\b|\bdubai\b|\babu\s+dhabi\b"), ("UK", r"\bангли(?!йск|с)|британ|\bлондон|\bunited\s+kingdom\b|\buk\b|\bengland\b|\blondon\b"),
+             ("PL", r"\bпольш|\bполша|\bваршав|\bpoland\b|\bwarsaw\b"), ("CZ", r"\bчехи|\bпраг[аеиу]\b|\bбрно\b|\bczech\b|\bprague\b"), ("LT", r"\bлитв[аеуы]|\bвильнюс|\bкаунас|\blithuania\b|\bvilnius\b"),
+             ("CN", r"\bкита(?:й|я|ю|е|ем)\b(?!-город)|\bпекин|\bшанха|\bгуанчжоу|\bшэньчжэн|\bчин\b|\bхитой|\bchina\b|\bguangzhou\b"), ("NO", r"\bнорвег(?!\w*\s+язык)|\bнорвежа|\bосло\b|\bnorway\b|\boslo\b")]
 
 
 def country(text):

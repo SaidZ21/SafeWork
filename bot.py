@@ -455,6 +455,9 @@ def build_prompt(ad, codes=False):
     extra = EXTRA
     if codes:
         extra = extra.replace("ровно две строки", "ровно три строки").replace("\n\nТекст между", EXTRA_CODES + "\n\nТекст между")
+    letters = re.findall(r"[^\W\d_]", ad)
+    if len(re.findall(r"[а-яёӣӯқғҳҷ]", "".join(letters), re.I)) < 0.3 * len(letters):  # для русских и таджикских объявлений запрос прежний
+        extra = extra.replace("\n\nТекст между", "\n\nОбъявление не на русском. Признаки и вопросы всё равно напиши по-русски.\n\nТекст между")
     return rules + extra + ad + "\n</объявление>"
 
 
@@ -1384,12 +1387,14 @@ def find_agency(name):
 
 
 JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набор|набира|приглаша|оклад|зарплат|график|смен[аы]|опыт"
-                 r"|\bкоргар|\bмаош(?:и|аш)?\b|\bхобго[ҳх]|\bта[ҷч]риба|\bшартнома|\bре[ҷч]а", re.I)
-PAY = re.compile(r"\d[\d .,]*\s*(евро|€|\$|usd|eur|доллар|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|aed|дирхам|тыс|вон\b|won\b)", re.I)
+                 r"|\bкоргар|\bмаош(?:и|аш)?\b|\bхобго[ҳх]|\bта[ҷч]риба|\bшартнома|\bре[ҷч]а"
+                 r"|\bwork(?:ers?|ing)?\b|\bjobs?\b|\bvacanc|\bhiring\b|\bsalar|\bwages?\b|\bshifts?\b|\bexperience|\brequired\b|\bneeded\b|\baccommodation\b", re.I)
+PAY = re.compile(r"\d[\d .,]*\s*(евро|€|\$|£|usd|eur|gbp|доллар|dollar|фунт|pound|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|czk|kč|sek\b|dkk|aed|qar|дирхам|юан|cny|тыс|вон\b|won\b|krw)|[$€£]\s?\d", re.I)
 
 
 STORY = re.compile(r"\?|\b(я|мне|меня|мой|моя|мы|нам|нас|брат\w*|сестр\w*|муж\w*|прос[ия]т|требуют|отправил\w*|заплатил\w*|обману\w*"
                    r"|забрал\w*|отобрал\w*|не пла\w*|не выпуска\w*|удержива\w*|угрожа\w*|паспорт\w*|долг\w*|привет|здравств\w*|подскаж\w*"
+                   r"|i|me|my|we|us|they|he|she|hello|hi|please|how|what|which|should|scam\w*|asks?|asked|paid|sent"
                    r"|как|сколько|какие|какой|стоит|ман|маро|мо|моро|салом|чанд|чӣ|оё|пардохтам|фиристодам|гирифт\w*|талаб|ё не|хуб аст|дуруст аст|мумкин аст)\b", re.I)
 
 

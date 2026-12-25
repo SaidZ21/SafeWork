@@ -327,6 +327,51 @@ def photos():
     check("латиница", bot.latin("олден джоб"), "olden job")
 
 
+ENGLISH = {  # беду узнаём по словам и на английском, ответ готовый и по-русски
+    "БЕДА": ("They took my passport", "My boss took away our passports and phones", "he keeps my passport", "they won't give me back my passport", "The employer does not return my passport",
+             "They don't let us leave", "he will not let me go home", "We are not allowed to leave the building", "I can't leave, there is a guard", "they locked us in the room", "They are holding my brother",
+             "My boss took me to Dubai and keeps my passport", "The company is holding my passport and I want to go home", "Is it normal, they keep my passport",
+             "I am held against my will", "they force us to work 16 hours", "They threaten me", "he threatened to kill us", "they beat me", "My passport was taken", "I was sold to another company"),
+    "ЗАРПЛАТА": ("They did not pay me for two months", "He said they will not pay me", "boss doesn't pay our salary", "he never paid me", "I have not been paid since October", "We were not paid", "I haven't received my salary",
+                 "The company owes me 2000 dollars", "no salary for 3 months", "my salary is two months late"),
+    "ОБМАНУЛИ": ("I sent them 300 dollars and they disappeared", "I already paid the agency 500 USD", "we paid a deposit and now they don't answer", "I was scammed", "he took my money", "they blocked me", "They don't return my money"),
+    "ПАСПОРТ": ("I sent them a photo of my passport", "I already sent my passport"),
+}
+ENGLISH_CALM = ("The agency wants to keep my original passport until the visa is ready. Is it normal?", "Should the employer keep my passport?", "Is it normal if the company keeps my passport?",
+                "They will hold my passport for the visa", "Can they keep my documents?", "What if they do not pay me?", "I took my passport to the embassy", "I keep my passport at home", "I did not pay him yet", "I have not paid them", "I can't leave my job until March", "I paid 20 euros for the exam", "Is this agency real?",
+                "Employer will never keep your passport", "We do not withhold passports", "Modern slavery policy applies", "You will be paid every week", "Our company pays for the visa", "We pay salary on time",
+                "Candidates must have a valid passport", "We will not ask you for money")
+ENGLISH_SIGNS = (("Visa processing fee 300 USD must be paid in advance", "деньги"), ("Registration fee $150", "деньги"), ("Deposit required before arrival", "деньги"), ("Visa cost will be deducted from your first salary", "вычет"),
+                 ("We help after deportation", "запрет"), ("Invest your own money and earn", "вложения"), ("Dating site operator", "анкеты"), ("Collect cash from clients", "курьер"), ("Driver, military contract", "армия"),
+                 ("Customer service agent in Cambodia, free flight", "центры"), ("Like videos and earn $50 per day", "задания"))
+ENGLISH_NORMAL = ("No visa fee", "Visa fee is not required", "Visa fees are paid by the employer", "Free visa processing, no charges", "Employer pays visa fee 300 USD", "No deductions from your salary", "Tax 20% is deducted from your salary",
+                  "English teacher in Laos, 1500 USD", "Salary advance 200 EUR after one week", "Bank employee needed", "Collect fruit from trees", "Customer service agent in Dubai")
+ENGLISH_ADS = ("Warehouse worker needed in Poland, 1500 EUR per month, free housing. WhatsApp +48 555 010 200",
+               "Fruit pickers needed in Kent, UK. 12.60 pounds per hour, 45 hours per week, accommodation 60 pounds per week. Employer Sample Farm Ltd. Seasonal visa sponsored.",
+               "We are hiring construction workers in Dubai. Salary 2500 AED per month, shift 10 hours, one day off, accommodation and transport provided by the company. Our team will help you with documents. Send us your CV.",
+               "Hotel in Doha is looking for housekeeping staff. Experience required, salary 1800 QAR plus food and accommodation. The company provides visa and ticket. Workers keep their passports.")
+
+
+def english():
+    """Вакансии и сообщения на английском: беду и опасные условия бот видит и без модели, обычную вакансию за беду не принимает."""
+    for kind, phrases in ENGLISH.items():
+        for text in phrases:
+            check(f"англ. {kind}: {text}", bot.in_trouble(text), kind)
+            check(f"англ. ответ готовый: {text}", bot.talk(text, 1), bot.READY[kind])
+    for text in (*ENGLISH_CALM, *ENGLISH_NORMAL, *ENGLISH_ADS, " ".join(ENGLISH_ADS)):
+        check(f"англ. не беда: {text[:50]}", bot.in_trouble(text), None)
+    for phrase, code in ENGLISH_SIGNS:
+        check(f"англ. стоит спросить: {phrase}", [c for c, _ in bot.simple.signs(f"Warehouse in Poland, 2500 EUR. {phrase}. Accommodation nearby.")], [code])
+    for text in (*ENGLISH_NORMAL, *ENGLISH_ADS):
+        check(f"англ. обычное условие: {text[:50]}", bot.simple.signs(text), [])
+    for text in ENGLISH_ADS:
+        check(f"англ. это вакансия: {text[:50]}", bool(bot.looks_like_ad(text)), True)
+    note = "Объявление не на русском"
+    foreign = ("Praca na magazynie, 4500 zł netto, umowa zlecenie", "공장 직원 모집, 월 2500000원", ENGLISH_ADS[0])
+    check("чужой язык: просим ответить по-русски", [note in bot.build_prompt(t, codes=c) for t in foreign for c in (True, False)], [True] * 6)
+    check("русское и таджикское объявление: запрос прежний", [note in bot.build_prompt(t, codes=True) for t in ("Склад в Польше, 2500 евро, Amazon Logistics", "Ба Полша коргар лозим, маош 2500 евро", "+48 555 010 200 1500 €")], [False] * 3)
+
+
 def main():
     for s in ("30 000 - 50 000 руб", "3 000 000 вон", "2 500 000 - 3 000 000 вон", "150000000 сум", "с 08-00 до 17-30", "график 7-00 20-00"):
         check(f"не телефон: {s}", bot.hide_personal(s), s)
@@ -362,6 +407,7 @@ def main():
         bot.handle({"chat": {"id": 1, "type": "private"}, **m})
         check(f"бот отвечает: {name}", len(sent), 1)
     photos()
+    english()
     print(f"\nСбоев: {len(bad)}")
     return not bad
 
