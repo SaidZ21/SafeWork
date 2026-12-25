@@ -933,7 +933,9 @@ CONTRACT = "Договор"                   # метка в _found: под о�
 MAX_PDF, MAX_PAGES = 10_000_000, 60    # чем длиннее документ, тем дороже запрос
 PDF_PER_PERSON, PDF_PER_DAY = 5, 50    # договоров в сутки: запросы платные
 COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда вакансию прислали после договора
-CONTRACT_MODELS = ("google/gemini-3.5-flash-lite", "google/gemini-3.6-flash")  # вторая отвечает, если первая не справилась
+# Вторая отвечает, если первая не справилась. Лёгкая gemini-3.5-flash-lite тут не подходит: 25.12.2026 она трижды не заметила плату посреднику
+CONTRACT_MODELS = ("google/gemini-3.7-flash", "google/gemini-3.6-flash")
+FOR_CONTRACT = {"provider": PRIVATE, "reasoning": {"effort": "low"}}
 PDF_HINT = """Ещё я читаю договоры. Пришлите договор в PDF, и я поищу в нём опасные условия и сравню его с вакансией. Для этого последнюю вакансию я помню 7 дней."""
 READ_CONTRACT = "Выпиши условия из этого файла. Условия в facts напиши по-русски, цитаты в quote оставь на языке договора."
 PDF_WAIT = "Читаю договор, это займёт до минуты."
@@ -991,7 +993,7 @@ def ask_form(messages, form, parse, wait, **params):
         for name in CONTRACT_MODELS:
             try:
                 answer = post_json(f"{base}/chat/completions", {
-                    "model": name, "messages": messages, "max_tokens": 8000, "provider": PRIVATE, **params,
+                    "model": name, "messages": messages, "max_tokens": 8000, **FOR_CONTRACT, **params,
                     "response_format": {"type": "json_schema", "json_schema": {"name": "form", "strict": True, "schema": form}},
                 }, {"Authorization": f"Bearer {key}"}, timeout=wait, what="договор", retry=False)["choices"][0]
                 if answer.get("finish_reason") != "stop" or answer.get("error"):
@@ -1080,7 +1082,7 @@ def about_contract(chat_id):
     data = (known(chat_id) or {}).get("contract") if pdf_ready() else None
     if not data:
         return "", {}
-    return ABOUT_CONTRACT.format(contract.notes(data)), {"queue": paid_gemini(), "provider": PRIVATE}
+    return ABOUT_CONTRACT.format(contract.notes(data)), {"queue": [(*m[:2], name) for m in paid_gemini() for name in CONTRACT_MODELS], **FOR_CONTRACT}
 
 
 # ---------- Таджикский: модель понимает, а отвечает готовый текст из texts_tj.py ----------
