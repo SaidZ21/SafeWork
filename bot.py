@@ -435,8 +435,8 @@ def hide_personal(text):
     # карта (16 цифр), счёт IBAN и номер рядом со словом «паспорт»: люди присылают их, когда рассказывают об обмане
     text = re.sub(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b", "[номер счёта]", text)
     text = re.sub(r"(?<!\d)(?!(?:\d\d00[ -]){3})(?:\d{4}[ \u00a0-]?){3}\d{4}(?!\d)", "[номер карты]", text)
-    text = re.sub(r"((?:паспорт|шиноснома|passport|pasport|paszport|reisepass|pasaport|cestovn\w+ pas)\w*\W{1,3}"
-                  r"(?:(?:№|номер|рақами?|number|no|nr|num|č|#|is|(?:серия|series)(?: ?[A-ZА-Я]{1,2}\b)?)\W{0,3}){0,3})"
+    text = re.sub(r"((?:паспорт|шиноснома|passport|pasport|paszport|reisepass|passnummer|passnr|pasaport|cestovn\w+ pas)\w*\W{1,3}"
+                  r"(?:(?:№|номер|рақами?|number|no|nr|num|id|č|#|is|(?:серия|series)(?: ?[A-ZА-Я]{1,2}\b)?)\W{0,3}){0,3})"
                   r"(?:\d{2} ?\d{2}\W{1,3}(?:№|номер)\W{0,3}\d{6}|[A-ZА-Я]{0,2} ?\d{2} ?\d{2} ?\d{3,6}|(?=[A-Z0-9]*(?:\d[A-Z]*){4})[A-Z0-9]{8,10}\b)"
                   r"(?!\d|\s*(?:сум|сом|руб|₽|\$|€))", r"\1[номер]", text, flags=re.I)
     # номер с «+» или 9 и больше цифр без пробелов вокруг тире: вилка «30 000 - 50 000» не телефон
@@ -477,7 +477,7 @@ def parse_answer(answer):
                     verdict = found
                     reasons = [r.strip() for r in re.split(r";|(?<=\?)\s+(?=[А-ЯЁA-Z])", " ".join(parts[i + 1:])) if r.strip()]
                     break
-    if verdict is None:
+    if verdict is None or (verdict == "Нормально" and not reasons):  # 🟢 без единой причины - это неполный ответ
         raise BotError("Языковая модель: ответ не по формату")
     return verdict, reasons, agency, country
 
@@ -702,10 +702,13 @@ def judge(ad):
     prompt = build_prompt(ad, codes=True)
     key = hashlib.sha256(" ".join(prompt.split()).encode()).hexdigest()
     with _checked_lock:
-        if key in _checked:
-            return _checked[key]
+        until, answer = _checked.get(key, (0, None))
+        if time.time() < until:
+            return answer
     answer = stats.recall(key)
-    if not answer:
+    try:
+        parse_answer(answer or "")
+    except BotError:  # в базе этой оценки нет или она записана по старым правилам
         answer, days = ask_judges(prompt)
         parse_answer(answer)  # ответ не по формату не запоминаем
         if not days:
@@ -714,7 +717,7 @@ def judge(ad):
     with _checked_lock:
         if len(_checked) >= 500:
             _checked.clear()
-        _checked[key] = answer
+        _checked[key] = (time.time() + 3600, answer)  # дольше оценку помнит база, там у неё есть срок
     return answer
 
 

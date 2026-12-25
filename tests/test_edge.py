@@ -173,6 +173,25 @@ def photos():
         if not verdict:
             raise bot.BotError("ошибка 429")
         return f"1 | Склад | {verdict} | причина"
+    # старая оценка в памяти процесса живёт не дольше часа
+    asked.clear()
+    bot._checked = {k: (0, v) for k, (_, v) in bot._checked.items()}
+    base.clear()
+    bot.judge("Склад, 200 руб")
+    check("прошёл час: оценку помнит только база", len(asked), 1)
+    for bare in ("1 | Нормально", "1 | Склад | Нормально |", "1 | Склад | Нормально | ;"):
+        try:
+            got = bot.parse_answer(bare)[0]
+        except bot.BotError:
+            got = "отказ"
+        check(f"🟢 без причин не бывает: «{bare}»", got, "отказ")
+    asked.clear()
+    bot._checked.clear()
+    bot.judge("Повар, 300 руб")
+    base.update({k: "1 | Нормально" for k in base})  # такую оценку могла сохранить прежняя версия
+    bot._checked.clear()
+    check("негодная оценка из базы заменяется новой", (len(bot.parse_answer(bot.judge("Повар, 300 руб"))[1]) > 0, len(asked)), (True, 2))
+    check("🔴 без причин остаётся 🔴", bot.parse_answer("1 | Склад | Подозрительно")[0], "Подозрительно")
     bot.ask_model = differ
     check("запасные разошлись: берём строгую", bot.parse_answer(bot.ask_judges("x")[0])[0], "Подозрительно")
     # одна запасная сказала «Нормально», остальные недоступны
@@ -184,7 +203,7 @@ def photos():
     a = bot.check_ad("Склад, 300 руб")
     check("одна запасная: не зелёный", ("🟢" in a, bot.ONE_NOTE in a), (False, True))
     check("одна запасная: по-таджикски", bot.tj.ONE_NOTE in bot.check_ad_tj("Склад, 300 руб"), True)
-    check("одна запасная: ответ не запомнен", any(bot.ONE in v for v in list(base.values()) + list(bot._checked.values()) if isinstance(v, str)), False)
+    check("одна запасная: ответ не запомнен", any(bot.ONE in v for v in [*base.values(), *(answer for _, answer in bot._checked.values())] if isinstance(v, str)), False)
     # исчерпанный лимит
     bot.ask_model, tried = ASK, []
 
@@ -317,7 +336,7 @@ def main():
                     ("карта 5058-2702-1234-5678, срочно", "карта [номер карты], срочно"), ("счёт PL61 1090 1014 0000 0712 1981 2874", "счёт [номер счёта]"),
                     ("IBAN PL61109010140000071219812874", "IBAN [номер счёта]"), ("мой паспорт A12345678 выслал", "мой паспорт [номер] выслал"),
                     ("паспорт № 400123456", "паспорт № [номер]"), ("Passport No. AA1234567", "Passport No. [номер]"), ("Paszport nr AB 1234567", "Paszport nr [номер]"),
-                    ("Reisepass C01X00T47", "Reisepass [номер]"), ("my passport number is AA1234567", "my passport number is [номер]"),
+                    ("Reisepass C01X00T47", "Reisepass [номер]"), ("Passport ID: AB1234567", "Passport ID: [номер]"), ("Passnummer: AB1234567", "Passnummer: [номер]"), ("my passport number is AA1234567", "my passport number is [номер]"),
                     ("Паспорт серия AA номер 1234567", "Паспорт серия AA номер [номер]"), ("паспорт серия 4512 номер 345678", "паспорт серия [номер]"),
                     ("Passport is required, 2500 EUR", "Passport is required, 2500 EUR"), ("паспорт, оплата 12 000 000 вон", "паспорт, оплата 12 000 000 вон"), ("Passport required, 2500 EUR", "Passport required, 2500 EUR"), ("valid passport, 12 000 000 won", "valid passport, 12 000 000 won"), ("паспорт 4510 123456", "паспорт [номер]"),
                     ("ставки 1500 2000 2500 3000 евро", "ставки 1500 2000 2500 3000 евро"), ("загранпаспорт, 30 000 рублей", "загранпаспорт, 30 000 рублей"),

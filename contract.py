@@ -14,6 +14,7 @@ KEYS = dict(zip(("work", "employer", "place", "pay", "hours", "term", "housing",
 COMPARED = ("РАБОТА", "РАБОТОДАТЕЛЬ", "МЕСТО", "ЗАРПЛАТА", "ЧАСЫ", "СРОК", "ЖИЛЬЁ", "ДОРОГА")
 RED = ("ВОЕННЫЙ", "ПАСПОРТ", "ДОЛГ", "ШТРАФ", "ЗАДЕРЖКА", "УХОД", "ПЛАТА", "НЕВОЗВРАТ")
 YELLOW = ("ПРОПУСК", "ЗАМЕНА", "ВЫЧЕТЫ", "ГРАФИК")
+PLACES = ("TJ", "KR", "RU", "DE", "AE", "UK", "PL", "NO", "CZ", "LT", "CN", "НЕТ")
 ANSWERS = {"СОВПАДАЕТ": "same", "ОТЛИЧАЕТСЯ": "differs", "НЕЛЬЗЯ СРАВНИТЬ": "unclear", "НЕТ": "absent"}
 
 
@@ -24,7 +25,7 @@ def box(**fields):
 TEXT, WHOLE = {"type": "string"}, {"type": "integer"}
 # схемы ответа: Gemini не может пропустить условие или придумать новое слово
 FORM = box(document={"type": "string", "enum": list(KINDS)}, unreadable_pages=WHOLE,
-           country={"type": "string", "enum": ["TJ", "KR", "RU", "DE", "AE", "UK", "PL", "NO", "CZ", "LT", "CN", "НЕТ"]},
+           country={"type": "string", "enum": list(PLACES)},
            facts=box(**{key: box(text={**TEXT, "description": "Перевод на русский язык или НЕТ"}, page=WHOLE) for key in KEYS}),
            risks={"type": "array", "items": box(code={"type": "string", "enum": list(RED + YELLOW)}, page=WHOLE, quote=TEXT)})
 COMPARE_FORM = box(same_job={"type": "string", "enum": ["ДА", "НЕТ"]},
@@ -103,6 +104,10 @@ def said(value):
     return None if NOTHING.fullmatch(value) else value
 
 
+def whole(number):
+    return type(number) is int and number >= 0
+
+
 def parse(answer, hide=lambda text: text):
     """Условия договора словарём. Любое отступление от схемы - Unclear: пропущенное могло быть опасным."""
     raw = load(answer)
@@ -115,8 +120,10 @@ def parse(answer, hide=lambda text: text):
     try:
         if not isinstance(raw["risks"], list) or not isinstance(raw["facts"], dict):
             raise Unclear("не те поля")
-        data["unread"] = int(raw["unreadable_pages"])
-        data["country"] = None if raw["country"] == "НЕТ" else str(raw["country"])
+        if raw["country"] not in PLACES or not whole(raw["unreadable_pages"]):
+            raise Unclear("не те значения")
+        data["unread"] = raw["unreadable_pages"]
+        data["country"] = None if raw["country"] == "НЕТ" else raw["country"]
         for key, name in KEYS.items():
             text = said(raw["facts"][key]["text"])
             if name == "ЗАРПЛАТА" and text and not re.search(r"\d", text):
@@ -188,12 +195,16 @@ def compare_prompt(data, ad):
 
 
 CURRENCY = {"EUR": r"€|евро|\beur", "USD": r"\$|доллар|\busd", "PLN": r"\bz[lł]|злот|\bpln", "RUB": r"₽|руб|\brub", "GBP": r"£|фунт|\bgbp", "CNY": r"¥|юан|\bcny|\brmb",
-            "KRW": r"₩|\bвон|\bkrw", "NOK": r"норвежск\w* крон|\bnok", "CZK": r"чешск\w* крон|\bkč|\bczk", "KZT": r"₸|тенге|\bkzt", "AED": r"дирхам|\baed", "TJS": r"сомон|\btjs"}
+            "KRW": r"₩|\bвон|\bkrw", "NOK": r"норвежск\w* крон|\bnok", "CZK": r"чешск\w* крон|\bkč|\bczk", "KZT": r"₸|тенге|\bkzt", "AED": r"дирхам|\baed", "TJS": r"сомон|\btjs",
+            "QAR": r"риал|\bqar", "SEK": r"шведск\w* крон|\bsek", "DKK": r"датск\w* крон|\bdkk", "TRY": r"\bлир|₺|\btry", "HUF": r"форинт|\bhuf",
+            "RON": r"\bле[йяю]\b|\bron", "BGN": r"\bлев(?:ов|а)?\b|\bbgn", "RSD": r"динар|\brsd", "UZS": r"\bсум(?:ов|а)?\b|\buzs", "KGS": r"\bсом(?:ов|а)?\b|\bkgs", "BYN": r"белорусск\w* руб|\bbyn"}
+CROWNS = {"NOK", "CZK", "SEK", "DKK"}
 
 
 PERIOD = {"час": r"\bчас(?!т)|/ ?ч\b|\bhour", "день": r"\bден|\bдн[яей]|\bсут|\bсмен|\bday", "неделя": r"\bнедел|\bweek", "месяц": r"\bмес|\bmonth",
           "год": r"\bгод|\byear"}
-TAX = {"на руки": r"на руки|после (?:\w+ )?налог|за вычетом налог|нетто|\bnet", "до налогов": r"до (?:\w+ )?налог|брутто|\bgross|\bbrutto"}
+TAX = {"на руки": r"на руки|после (?:\w+ )?налог|за вычетом налог|нетто|\bnet|\bчист(?:ыми|ая|ые|ых)",
+       "до налогов": r"до (?:\w+ )?налог|брутто|\bgross|\bbrutto|\bгрязн(?:ыми|ая|ые|ых)"}
 
 
 WEEKDAYS = r"выходн\w*\W+(?:\w+\W+){0,2}суббот\w* и воскресень|суббот\w* и воскресень\w*\W+(?:\w+\W+){0,2}выходн|понедельник\w*\W+(?:по\W+)?пятниц"  # то же, что 5/2
@@ -203,17 +214,29 @@ def look(patterns, text):
     return {name for name, pattern in patterns.items() if re.search(pattern, text, re.I)}
 
 
+def currency(text):
+    """Валюты в тексте. «2000 крон» могут быть норвежскими, чешскими, шведскими или датскими."""
+    return look(CURRENCY, text) or (CROWNS if re.search(r"\bкрон", text, re.I) else set())
+
+
+def shifts(text):
+    """График «5/2» целиком: 5/1 - это на один выходной меньше."""
+    return set(re.findall(r"\b[1-7]/[0-7]\b", text))
+
+
 def agree(name, ad, fact):
     """Можно ли верить модели, что зарплата или часы совпадают. При любом сомнении бот показывает оба условия.
 
     2000 € на руки и 2000 € до налогов - это разные деньги, как и 2000 € в неделю и в месяц."""
     if name == "ЧАСЫ":  # договор может быть подробнее вакансии, но обещанные числа в нём должны быть
+        if shifts(ad) and shifts(fact) and shifts(ad) != shifts(fact):
+            return False
         return digits(ad) <= digits(fact) | ({"5"} if re.search(WEEKDAYS, fact, re.I) else set())
     if name != "ЗАРПЛАТА":
         return True
     ad, fact = (re.sub(r"\d+(?:-?го)? числ\w*", "", text) for text in (ad, fact))  # день выплаты - не деньги
-    money, period = [look(CURRENCY, t) for t in (ad, fact)], [look(PERIOD, t) for t in (ad, fact)]
-    return digits(ad) == digits(fact) and look(TAX, ad) == look(TAX, fact) and (money[0] == money[1] or not all(money)) and \
+    money, period = [currency(t) for t in (ad, fact)], [look(PERIOD, t) for t in (ad, fact)]
+    return digits(ad) == digits(fact) and look(TAX, ad) == look(TAX, fact) and (money[0] & money[1] or not all(money)) and \
         (period[0] == period[1] or sorted(map(sorted, period)) == [[], ["месяц"]])  # если период не назван, обычно это месяц
 
 
@@ -250,6 +273,8 @@ def parse_compare(answer, data, hide=lambda text: text):
             out.append((name, ad, fact, "unclear"))  # модель противоречит тому, что написано
         else:
             out.append((name, ad, fact, how))
+    if not out:  # работа та же, но сравнить нечего: человек решил бы, что расхождений нет
+        raise Unclear("пустое сравнение")
     return out
 
 
