@@ -128,6 +128,15 @@ def photos():
     seen.clear()
     bot.ask_judges("b")
     check("второй раз сразу платный", [p["model"] for _, p, _ in seen], [paid])
+    real_can, bot.stats.can_spend = bot.stats.can_spend, lambda: False
+    seen.clear()
+    bot._paused.clear()
+    try:
+        bot.ask_model("x")
+    except bot.BotError:
+        pass
+    check("деньги на день кончились: платного не спрашиваем", paid not in [p["model"] for _, p, _ in seen] and len(seen) > 1, True)
+    bot.stats.can_spend = real_can
     bot._paused.clear()
     bot.post_json = real_post
     for code, want in ((402, 600), (403, 600), (400, 0), (503, 30)):

@@ -15,6 +15,7 @@ import bot
 import stats
 
 people, numbers, sent, broken = defaultdict(set), defaultdict(lambda: defaultdict(int)), [], []
+values = {}
 
 
 def fake_base(url, commands, headers=None, **_):
@@ -27,8 +28,10 @@ def fake_base(url, commands, headers=None, **_):
             people[a[0]].add(a[1])
         elif name == "HINCRBY":
             numbers[a[0]][a[1]] += a[2]
+        elif name == "INCRBYFLOAT":
+            values[a[0]] = str(float(values.get(a[0], 0)) + float(a[1]))
         out.append({"result": {"PFCOUNT": lambda: len(set().union(*(people[k] for k in a))),
-                               "MGET": lambda: [None] * len(a),
+                               "MGET": lambda: [None] * len(a), "GET": lambda: values.get(a[0]),
                                "HGETALL": lambda: [str(x) for kv in numbers[a[0]].items() for x in kv]}.get(name, lambda: 1)()})
     return out
 
@@ -73,16 +76,26 @@ def main():
         asked.append((request.full_url, request.get_header("Authorization")))
         return io.BytesIO(json.dumps({"data": answer}).encode())
     real, stats.urllib.request.urlopen = stats.urllib.request.urlopen, key_info
-    answer = {"usage": 1.234, "usage_daily": 0.2, "limit_remaining": None}
-    check("расходы без лимита", "Сегодня: $0.20\nВсего: $1.23\n\nРЕЕСТРЫ" in stats.report(1))
-    answer["limit_remaining"] = 3.766
-    check("расходы с лимитом", "Всего: $1.23\nДо лимита ключа: $3.77" in stats.report(1))
+    answer = {"usage": 1.234}
+    check("расходы видны владельцу", "Сегодня: $0.00 из $0.50\nВсего по ключу: $1.23\n\nРЕЕСТРЫ" in stats.report(1))
     check("расходы спрошены по адресу ключа", asked[0] == ("https://openrouter.ai/api/v1/key", "Bearer O"))
+    stats.spend(0.004)
+    stats.spend(4.9e-06)
+    check("цены складываются", abs(stats.spent() - 0.004005) < 1e-9 and stats.can_spend())
+    stats.spend(None)
+    check("цена неизвестна: считаем один цент", abs(stats.spent() - 0.014005) < 1e-9)
+    check("деньги считаются по дням Душанбе", list(values) == ["sw:money:" + stats.day()])
+    stats.spend(0.49)
+    check("лимит кончился", not stats.can_spend() and "Сегодня: $0.50 из $0.50" in stats.report(1))
+    values.clear()
+    check("новый день: снова можно", stats.can_spend())
     answer = None
-    check("расходы не узнать: отчёт всё равно есть", "Не получилось узнать расходы" in stats.report(1) and "Людей: 2" in stats.report(1))
+    check("расходы не узнать: отчёт всё равно есть", "Не получилось узнать все расходы" in stats.report(1) and "Людей: 2" in stats.report(1))
     stats.urllib.request.urlopen = real
     del os.environ["OPENROUTER_API_KEY"]
     broken.append(1)
+    check("база не отвечает: деньги не тратим", not stats.can_spend())
+    stats.spend(1)
     stats.count(777009, "ответ")
     check("сбой базы не мешает боту", True)
     print("\n" + text + f"\n\nСбоев: {len(bad)}")

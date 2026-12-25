@@ -179,6 +179,9 @@ def redis(commands, timeout=4):
         elif name == "INCR":
             base[a[0]] = int(base.get(a[0], 0)) + 1
             out.append(base[a[0]])
+        elif name == "INCRBYFLOAT":
+            base[a[0]] = str(float(base.get(a[0], 0)) + float(a[1]))
+            out.append(base[a[0]])
         elif name == "MGET":
             out.append([base.get(k) for k in a])
         elif name == "DEL":
@@ -199,17 +202,17 @@ def post(url, payload, headers=None, timeout=90, what="", retry=True):
     asked.append((url, text))
     if "response_format" in payload:
         if "Сравни условия" in text:
-            return {"choices": [{"finish_reason": "stop", "message": {"content": say["compare"]}}]}
+            return {"usage": {"cost": 0.002}, "choices": [{"finish_reason": "stop", "message": {"content": say["compare"]}}]}
         if say.get("during"):
             say["during"]()
         if say["pdf"] is None:
             raise bot.BotError("договор: ошибка 503")
-        return {"choices": [{"finish_reason": say["finish"], "message": {"content": say["pdf"]}, **say.get("extra", {})}]}
+        return {"usage": {"cost": 0.004}, "choices": [{"finish_reason": say["finish"], "message": {"content": say["pdf"]}, **say.get("extra", {})}]}
     if payload["messages"][0]["role"] == "system":
         out = "САВОЛ" if "САВОЛ" in text else say["chat"]
     else:
         out = f"1 | Сварщик | {say['ad']} | названа ставка\nАГЕНТСТВО | нет | NO\nКОДЫ | ДИГАР"
-    return {"choices": [{"message": {"content": out}}]}
+    return {"usage": {"cost": 0.001}, "choices": [{"message": {"content": out}}]}
 
 
 AD = "Сварщик в Берген, Норвегия. Зарплата 2600 евро в месяц, жильё бесплатно, график 5/2, требуется опыт. Телефон +47 900 11 222"
@@ -339,6 +342,23 @@ def whole():
     check("у владельца лимита нет", all(not (write(1, pdf=True) or "").startswith("Сегодня") for _ in range(7)))
     base["sw:pdf:" + stats.day()] = bot.PDF_PER_DAY
     check("лимит на всех", write(14, pdf=True) == bot.PDF_ERRORS["all"] and not asked)
+    base.clear()
+
+    # дневной лимит денег
+    cash = "sw:money:" + stats.day()
+    write(40, AD)
+    check("бесплатная вакансия денег не тратит", cash not in base, base.get(cash))
+    write(40, pdf=True)
+    check("договор и сравнение записаны в расходы", abs(float(base[cash]) - 0.006) < 1e-9, base.get(cash))
+    base[cash] = str(stats.DAY_MONEY)
+    check("деньги на сегодня кончились: договор не читаем", write(41, pdf=True) == bot.PDF_ERRORS["all"] and not asked)
+    check("такая попытка не занимает место", "sw:pdf:" + stats.day() + ":" + stats.fingerprint(41) not in base)
+    text = write(40, AD.replace("Берген", "Осло"))
+    check("вакансия проверена, сравнения нет", text.startswith("🟢") and contract.WORDS["compare"] not in text and all(not u.startswith(bot.OPENROUTER) for u, _ in asked), text)
+    text = write(40, "За сколько дней предупредить об увольнении?")
+    check("вопрос о договоре не уходит другим моделям", not asked and text, (text, asked))
+    bot._lang[42] = "tj"
+    check("деньги кончились, на таджикском", write(42, pdf=True) == tj.PDF_ERRORS["all"])
     base.clear()
 
     for name, change, code in (("модель не отвечает", {"pdf": None}, "bad"), ("ответ оборван", {"finish": "length"}, "bad"),

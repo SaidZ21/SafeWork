@@ -23,6 +23,7 @@ DAY = 24 * 3600
 KEEP = 90 * DAY           # подневная статистика удаляется через 90 дней
 OFFSET = 5 * 3600         # сутки считаются по Душанбе
 VERDICTS = {"🔴": "red", "🟡": "yellow", "🟢": "green"}
+DAY_MONEY = 0.5           # больше этого бот за сутки на платный Gemini не тратит, в долларах
 
 
 def database():
@@ -248,19 +249,46 @@ def read_copy(country):
         return None
 
 
+def spent():
+    """Сколько бот потратил сегодня на платный Gemini, в долларах."""
+    return max(0.0, float(run([["GET", "sw:money:" + day()]], timeout=3)[0] or 0))
+
+
+def can_spend():
+    """Можно ли сегодня сделать ещё один платный запрос. None, если база не отвечает: тогда деньги лучше не тратить."""
+    if not database():
+        return True
+    try:
+        return spent() < DAY_MONEY
+    except Exception as e:
+        print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
+        return None
+
+
+def spend(cost):
+    """Записывает цену платного запроса. Если сервис её не назвал, считаем один цент."""
+    if not database():
+        return
+    key = "sw:money:" + day()
+    try:
+        run([["INCRBYFLOAT", key, f"{cost if isinstance(cost, (int, float)) else 0.01:.6f}"], ["EXPIRE", key, 2 * DAY]], timeout=3)
+    except Exception as e:
+        print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
+
+
 def money():
-    """Сколько потрачено на платный Gemini. Пустая строка, если ключа OpenRouter нет."""
+    """Расходы на платный Gemini для владельца. Пустая строка, если ключа OpenRouter нет."""
     import bot
     for address, key, _ in bot.paid_gemini():
+        lines = ["ПЛАТНЫЙ GEMINI"]
         try:
+            lines.append(f"Сегодня: ${spent():.2f} из ${DAY_MONEY:.2f}")
             with urllib.request.urlopen(urllib.request.Request(address + "/key", headers={"Authorization": "Bearer " + key}), timeout=5) as r:
-                spent = json.load(r)["data"]
-            left = spent.get("limit_remaining")
-            return (f"ПЛАТНЫЙ GEMINI\nСегодня: ${spent['usage_daily']:.2f}\nВсего: ${spent['usage']:.2f}"
-                    + (f"\nДо лимита ключа: ${left:.2f}" if left is not None else ""))
+                lines.append(f"Всего по ключу: ${json.load(r)['data']['usage']:.2f}")
         except Exception as e:
             print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
-            return "ПЛАТНЫЙ GEMINI\nНе получилось узнать расходы"
+            lines.append("Не получилось узнать все расходы")
+        return "\n".join(lines)
     return ""
 
 

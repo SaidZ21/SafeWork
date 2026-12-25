@@ -377,6 +377,17 @@ def awake(queue):
     return [m for m in queue if _paused.get((m[0], m[2]), 0) <= now]
 
 
+def post_paid(key, payload, **options):
+    """Платный запрос. Если дневной лимит денег кончился, он не отправляется."""
+    if not stats.can_spend():
+        error = BotError("платный Gemini: дневной лимит денег")
+        error.pause = 600
+        raise error
+    answer = post_json(OPENROUTER + "/chat/completions", payload, {"Authorization": f"Bearer {key}"}, **options)
+    stats.spend((answer.get("usage") or {}).get("cost"))
+    return answer
+
+
 def ask_model(prompt, queue=None, wait=90, **params):
     """prompt - строка или готовый список реплик. Если модель не отвечает, спрашивает следующую."""
     messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
@@ -389,12 +400,14 @@ def ask_model(prompt, queue=None, wait=90, **params):
         extra = dict(params)
         if "cloudflare" in base:  # без размышлений ответ за 1-2 секунды вместо минуты; по умолчанию там всего 256 токенов на ответ
             extra.update(chat_template_kwargs={"enable_thinking": False}, max_tokens=2000)
-        if base == OPENROUTER:
-            extra.setdefault("provider", OPEN)
+        # ждать есть смысл только у последней
+        options = {"what": "Языковая модель", "timeout": wait if last else 15, "retry": last and wait > 15}
         try:
-            answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **extra},
-                               {"Authorization": f"Bearer {key}"}, what="Языковая модель",
-                               timeout=wait if last else 15, retry=last and wait > 15)  # ждать есть смысл только у последней
+            if base == OPENROUTER:
+                answer = post_paid(key, {"model": model, "messages": messages, "provider": OPEN, **extra}, **options)
+            else:
+                answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **extra},
+                                   {"Authorization": f"Bearer {key}"}, **options)
             text = re.sub(r"<think>.*?</think>", "", answer["choices"][0]["message"]["content"] or "", flags=re.S).strip()
             if text:
                 return text
@@ -989,13 +1002,13 @@ def count_pages(data):
 
 def ask_form(messages, form, parse, wait, **params):
     """Ответ платного Gemini по схеме, уже разобранный функцией parse. Если первая модель не справилась, спрашивает вторую."""
-    for base, key, _ in paid_gemini():
+    for _, key, _ in paid_gemini():
         for name in CONTRACT_MODELS:
             try:
-                answer = post_json(f"{base}/chat/completions", {
+                answer = post_paid(key, {
                     "model": name, "messages": messages, "max_tokens": 8000, **FOR_CONTRACT, **params,
                     "response_format": {"type": "json_schema", "json_schema": {"name": "form", "strict": True, "schema": form}},
-                }, {"Authorization": f"Bearer {key}"}, timeout=wait, what="договор", retry=False)["choices"][0]
+                }, timeout=wait, what="договор", retry=False)["choices"][0]
                 if answer.get("finish_reason") != "stop" or answer.get("error"):
                     raise contract.Unclear("ответ оборван")
                 return parse(answer["message"]["content"])
@@ -1040,6 +1053,8 @@ def reply_to_contract(pdf, caption, chat_id, message_id):
         return (tj if tajik else sys.modules[__name__]).TOO_MANY, markup
     if pdf[1] > MAX_PDF:
         return errors["big"], markup
+    if stats.can_spend() is False:
+        return errors["all"], markup
     place = stats.reserve(chat_id, message_id, "pdf", PDF_PER_PERSON, PDF_PER_DAY)
     if place == "again":
         return None, markup
@@ -1062,7 +1077,7 @@ def reply_to_contract(pdf, caption, chat_id, message_id):
 def with_contract(answer, chat_id, message_id, tajik):
     """Вакансию прислали после договора: добавляем к её проверке сравнение."""
     data, words = (known(chat_id) or {}).get("contract"), tj.CONTRACT if tajik else contract.WORDS
-    if not data or stats.reserve(chat_id, message_id, "compare", COMPARE_PER_PERSON, COMPARE_PER_DAY) != "ok":
+    if not data or not stats.can_spend() or stats.reserve(chat_id, message_id, "compare", COMPARE_PER_PERSON, COMPARE_PER_DAY) != "ok":
         return answer
     done, found = compare(data, _found.ad)
     block = words["failed"] if not done else contract.compare_text(found, words) if found is not None else ""
