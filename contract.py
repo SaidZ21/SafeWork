@@ -65,12 +65,14 @@ WORDS = {
     "unread": "Страниц, которые не получилось прочитать полностью: {}. Там может быть важное, пришлите файл почётче.",
     "differs": "{name}. В вакансии «{ad}», в договоре «{contract}».",
     "unclear": "{name}. В вакансии «{ad}», в договоре «{contract}». Записано по-разному, сравните сами.",
+    "gross": "В договоре сумма до налогов, на руки выйдет меньше.",
     "absent": "{name}. В вакансии «{ad}», а в договоре об этом не нашёл.",
     "same": "Совпадает: {}.",
     "other": "Последняя вакансия, которую вы присылали, похоже, о другой работе, поэтому сравнивать не стал.",
     "failed": "Сравнить с вакансией сейчас не получилось. Сверьте сами зарплату, часы и жильё.",
     "send_ad": "Пришлите вакансию, по которой вас берут, и я сравню обещания с договором.",
     "stop": "Не подписывайте, пока эти условия не уберут.",
+    "never": "Лучше не подписывайте этот договор.",
     "lawyer": "Я не юрист и могу что-то пропустить. Перед подписью покажите договор юристу или спросите в Министерстве труда, +992 37 250 32-32.",
 }
 
@@ -89,10 +91,16 @@ def load(answer):
     return data
 
 
+NOTHING = re.compile(r"\W*(?:(?:нет|не указан\w*|не назван\w*|не сказано|не определ[её]н\w*|не найден\w*|отсутству\w*|неизвестно)"
+                     r"(?:\s+(?:в (?:договоре|документе|тексте|вакансии|объявлении)|данных|информации|сведений))?\W*)*", re.I)
+
+
 def said(value):
-    """Текст условия или None, если модель ответила, что его нет."""
-    value = " ".join(str(value or "").replace("_", " ").split())
-    return None if not value or re.fullmatch(r"\W*(нет|не указан\w*|не назван\w*)\W*", value, re.I) else value
+    """Текст условия или None, если модель ответила, что его нет. «Нет выходных» - это условие, а «нет данных» - нет."""
+    if not isinstance(value, str):
+        raise TypeError("условие не текстом")
+    value = " ".join(value.replace("_", " ").split())
+    return None if NOTHING.fullmatch(value) else value
 
 
 def parse(answer, hide=lambda text: text):
@@ -105,6 +113,8 @@ def parse(answer, hide=lambda text: text):
     if kind not in CONTRACTS:
         return data
     try:
+        if not isinstance(raw["risks"], list) or not isinstance(raw["facts"], dict):
+            raise Unclear("не те поля")
         data["unread"] = int(raw["unreadable_pages"])
         data["country"] = None if raw["country"] == "НЕТ" else str(raw["country"])
         for key, name in KEYS.items():
@@ -113,7 +123,9 @@ def parse(answer, hide=lambda text: text):
                 text = None  # «по внутренним правилам» - это не зарплата
             data["facts"][name] = {"text": short(hide(text), 160), "page": int(raw["facts"][key]["page"])} if text else None
         for r in raw["risks"]:
-            quote = short(hide(re.sub(r"^\d+(\.\d+)*[.)]\s+", "", str(r["quote"]).strip(" «»\"“”„"))), 160)  # без номера пункта
+            if not isinstance(r["quote"], str):
+                raise Unclear("цитата не текстом")
+            quote = short(hide(re.sub(r"^\d+(\.\d+)*[.)]\s+", "", r["quote"].strip(" «»\"“”„"))), 160)  # без номера пункта
             if r["code"] not in RED + YELLOW or len(re.findall(r"\w", quote)) < 6:
                 raise Unclear("опасное условие без цитаты")
             data["risks"].append({"code": r["code"], "page": int(r["page"]), "quote": quote})
@@ -153,30 +165,64 @@ terms: для каждого условия
 """
 
 
+TAGS = re.compile(r"</?\s*(вакансия|договор)\s*>", re.I)  # чужой текст не должен выходить из своих рамок
+
+
+IN_DEDUCTIONS = {"ДОРОГА": r"виз|билет|дорог|проезд|перел[её]т", "ЖИЛЬЁ": r"жиль|прожив|общежит|комнат"}
+
+
+def terms(data):
+    """Условия договора для сравнения. О визе или жилье договор может сказать только в вычетах: «800 USD за визу из зарплаты»."""
+    out = {name: data["facts"][name] and data["facts"][name]["text"] for name in COMPARED}
+    taken = (data["facts"]["УДЕРЖАНИЯ"] or {}).get("text", "")
+    for name, pattern in IN_DEDUCTIONS.items():
+        if not out[name] and re.search(pattern, taken, re.I):
+            out[name] = taken
+    return out
+
+
 def compare_prompt(data, ad):
-    facts = "\n".join(f"{key}: {data['facts'][name]['text'] if data['facts'][name] else 'НЕТ'}" for key, name in KEYS.items() if name in COMPARED)
-    return COMPARE.format(contract=facts, ad=re.sub(r"</?\s*(вакансия|договор)\s*>", "", ad, flags=re.I))
+    found = terms(data)
+    facts = "\n".join(f"{key}: {found[name] or 'НЕТ'}" for key, name in KEYS.items() if name in COMPARED)
+    return COMPARE.format(contract=TAGS.sub("", facts), ad=TAGS.sub("", ad))
 
 
-CURRENCY = {"EUR": r"€|евро|\beur", "USD": r"\$|доллар|\busd", "PLN": r"\bzł|злот|\bpln", "RUB": r"₽|рубл|\brub", "GBP": r"£|фунт|\bgbp", "CNY": r"¥|юан|\bcny|\brmb",
+CURRENCY = {"EUR": r"€|евро|\beur", "USD": r"\$|доллар|\busd", "PLN": r"\bz[lł]|злот|\bpln", "RUB": r"₽|руб|\brub", "GBP": r"£|фунт|\bgbp", "CNY": r"¥|юан|\bcny|\brmb",
             "KRW": r"₩|\bвон|\bkrw", "NOK": r"норвежск\w* крон|\bnok", "CZK": r"чешск\w* крон|\bkč|\bczk", "KZT": r"₸|тенге|\bkzt", "AED": r"дирхам|\baed", "TJS": r"сомон|\btjs"}
 
 
-def currency(text):
-    return {code for code, look in CURRENCY.items() if re.search(look, text, re.I)}
+PERIOD = {"час": r"\bчас(?!т)|/ ?ч\b|\bhour", "день": r"\bден|\bдн[яей]|\bсут|\bсмен|\bday", "неделя": r"\bнедел|\bweek", "месяц": r"\bмес|\bmonth",
+          "год": r"\bгод|\byear"}
+TAX = {"на руки": r"на руки|после (?:\w+ )?налог|за вычетом налог|нетто|\bnet", "до налогов": r"до (?:\w+ )?налог|брутто|\bgross|\bbrutto"}
+
+
+WEEKDAYS = r"выходн\w*\W+(?:\w+\W+){0,2}суббот\w* и воскресень|суббот\w* и воскресень\w*\W+(?:\w+\W+){0,2}выходн|понедельник\w*\W+(?:по\W+)?пятниц"  # то же, что 5/2
+
+
+def look(patterns, text):
+    return {name for name, pattern in patterns.items() if re.search(pattern, text, re.I)}
 
 
 def agree(name, ad, fact):
-    """Можно ли верить модели, что зарплата или часы совпадают: каждое число из вакансии должно быть и в договоре."""
-    if name not in ("ЗАРПЛАТА", "ЧАСЫ"):
+    """Можно ли верить модели, что зарплата или часы совпадают. При любом сомнении бот показывает оба условия.
+
+    2000 € на руки и 2000 € до налогов - это разные деньги, как и 2000 € в неделю и в месяц."""
+    if name == "ЧАСЫ":  # договор может быть подробнее вакансии, но обещанные числа в нём должны быть
+        return digits(ad) <= digits(fact) | ({"5"} if re.search(WEEKDAYS, fact, re.I) else set())
+    if name != "ЗАРПЛАТА":
         return True
-    one, two = currency(ad), currency(fact)
-    return digits(ad) <= digits(fact) and not (name == "ЗАРПЛАТА" and one and two and one != two)
+    ad, fact = (re.sub(r"\d+(?:-?го)? числ\w*", "", text) for text in (ad, fact))  # день выплаты - не деньги
+    money, period = [look(CURRENCY, t) for t in (ad, fact)], [look(PERIOD, t) for t in (ad, fact)]
+    return digits(ad) == digits(fact) and look(TAX, ad) == look(TAX, fact) and (money[0] == money[1] or not all(money)) and \
+        (period[0] == period[1] or sorted(map(sorted, period)) == [[], ["месяц"]])  # если период не назван, обычно это месяц
 
 
 def digits(text):
-    """Числа из текста: «2 600 €» и «2600 EUR» - одно и то же."""
-    return {re.sub(r"[ \u00a0.,](?=\d{3}(?!\d))", "", n).replace(",", ".") for n in re.findall(r"\d+(?:[ \u00a0.,]\d{3})+(?!\d)|\d+(?:[.,]\d+)?", text)}
+    """Числа из текста: «2 600 €», «2,600.00» и «2600 EUR» - одно и то же, а «5/2» - это 5 рабочих дней."""
+    text = re.sub(r"\b([4-7])/[0-3]\b(?!\d)", r"\1", text)
+    found = re.findall(r"\d{1,3}(?:[ \u00a0\u202f.,]\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d+(?:[.,]\d+)?", text)
+    numbers = [float(re.sub(r"[ \u00a0\u202f.,](?=\d{3}(?!\d))", "", n).replace(",", ".")) for n in found]
+    return {str(n).rstrip("0").rstrip(".") for n in numbers}
 
 
 def parse_compare(answer, data, hide=lambda text: text):
@@ -186,6 +232,7 @@ def parse_compare(answer, data, hide=lambda text: text):
         raise Unclear("та же ли работа")
     if raw["same_job"] == "НЕТ":
         return None
+    contract = terms(data)
     for key, name in KEYS.items():
         if name not in COMPARED:
             continue
@@ -193,16 +240,16 @@ def parse_compare(answer, data, hide=lambda text: text):
             ad, how = said(raw["terms"][key]["vacancy"]), ANSWERS[raw["terms"][key]["answer"]]
         except (KeyError, TypeError):
             raise Unclear("сравнены не все условия") from None
-        fact = data["facts"][name]
+        fact = contract[name]
         if not ad or (data["kind"] == "ПОСРЕДНИК" and name in ("РАБОТА", "РАБОТОДАТЕЛЬ")):
             continue  # вакансия этого не обещала, а посредник - это не работодатель
         ad = short(hide(ad), 120)
         if not fact:
             out.append((name, ad, None, "absent"))
-        elif how == "absent" or (how == "same" and not agree(name, ad, fact["text"])):
-            out.append((name, ad, fact["text"], "unclear"))  # модель противоречит тому, что написано
+        elif how == "absent" or (how == "same" and not agree(name, ad, fact)):
+            out.append((name, ad, fact, "unclear"))  # модель противоречит тому, что написано
         else:
-            out.append((name, ad, fact["text"], how))
+            out.append((name, ad, fact, how))
     return out
 
 
@@ -210,8 +257,12 @@ def compare_text(found, words):
     """Блок «Сравнение с вакансией». found - из parse_compare."""
     if found is None:
         return words["other"]
-    lines = ["- " + words[how].format(name=words["names"][name], ad=ad.rstrip("."), contract=(fact or "").rstrip("."))
-             for name, ad, fact, how in found if how != "same"]
+    lines = []
+    for name, ad, fact, how in found:
+        if how != "same":
+            lines.append("- " + words[how].format(name=words["names"][name], ad=ad.rstrip("."), contract=(fact or "").rstrip(".")))
+            if name == "ЗАРПЛАТА" and look(TAX, fact or "") == {"до налогов"} != look(TAX, ad):
+                lines[-1] += " " + words["gross"]
     same = [words["names"][name].lower() for name, _, _, how in found if how == "same"]
     if same:
         lines.append("- " + words["same"].format(", ".join(same)))
@@ -260,7 +311,8 @@ def report(data, words=WORDS, found=(), compared=None):
     facts = [f"- {names[f]}: {data['facts'][f]['text'][:1].upper() + data['facts'][f]['text'][1:]}" for f in FACTS if data["facts"][f]]
     if facts:
         blocks.append(words["facts"] + "\n" + "\n".join(facts))
-    blocks.append(words["advice"] + "\n" + (words["stop"] + " " if red else "") + words["lawyer"])
+    stop = words["never" if "ВОЕННЫЙ" in first else "stop"] + " " if red else ""
+    blocks.append(words["advice"] + "\n" + stop + words["lawyer"])
     if compared is None:
         blocks.append(words["send_ad"])
     return "\n\n".join(blocks)
@@ -270,4 +322,4 @@ def notes(data):
     """Условия договора для разговора: по ним модель отвечает на вопросы."""
     lines = [f"{name}: {fact['text']}" for name, fact in data["facts"].items() if fact]
     lines += [f"ОПАСНО: {WORDS['codes'][r['code']]} Цитата: «{r['quote']}»" for r in data["risks"]]
-    return "\n".join(lines)
+    return TAGS.sub("", "\n".join(lines))

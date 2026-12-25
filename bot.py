@@ -279,7 +279,8 @@ def post_json(url, payload, headers=None, timeout=90, what="сервис", retry
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        pause = limit_pause(e) if e.code == 429 else 30 if e.code >= 500 else 0
+        # 402 - у Gemini кончились деньги на платном тарифе: до пополнения отвечают запасные модели
+        pause = limit_pause(e) if e.code == 429 else 30 if e.code >= 500 else 600 if e.code == 402 else 0
         if e.code == 429 and retry and pause < 3600:  # минутный лимит бесплатного тарифа: подождать и повторить один раз
             wait = e.headers.get("Retry-After", "")
             wait = float(wait) if re.fullmatch(r"\d+(\.\d+)?", wait) else 20
@@ -400,7 +401,10 @@ def hide_personal(text):
     # карта (16 цифр), счёт IBAN и номер рядом со словом «паспорт»: люди присылают их, когда рассказывают об обмане
     text = re.sub(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b", "[номер счёта]", text)
     text = re.sub(r"(?<!\d)(?!(?:\d\d00[ -]){3})(?:\d{4}[ \u00a0-]?){3}\d{4}(?!\d)", "[номер карты]", text)
-    text = re.sub(r"((?:паспорт|шиноснома)\w*\W{1,3}(?:(?:№|номер|серия|рақами?)\W{0,3}){0,2})[A-ZА-Я]{0,2} ?\d{2} ?\d{2} ?\d{3,6}(?!\d|\s*(?:сум|сом|руб|₽|\$|€))", r"\1[номер]", text, flags=re.I)
+    text = re.sub(r"((?:паспорт|шиноснома|passport|pasport|paszport|reisepass|pasaport|cestovn\w+ pas)\w*\W{1,3}"
+                  r"(?:(?:№|номер|рақами?|number|no|nr|num|č|#|is|(?:серия|series)(?: ?[A-ZА-Я]{1,2}\b)?)\W{0,3}){0,3})"
+                  r"(?:\d{2} ?\d{2}\W{1,3}(?:№|номер)\W{0,3}\d{6}|[A-ZА-Я]{0,2} ?\d{2} ?\d{2} ?\d{3,6}|(?=[A-Z0-9]*(?:\d[A-Z]*){4})[A-Z0-9]{8,10}\b)"
+                  r"(?!\d|\s*(?:сум|сом|руб|₽|\$|€))", r"\1[номер]", text, flags=re.I)
     # номер с «+» или 9 и больше цифр без пробелов вокруг тире: вилка «30 000 - 50 000» не телефон
     text = re.sub(r"\+\s?\d(?:[\s().-]*\d){8,14}(?!\d)", "[телефон]", text)
     money = r"(?!\s*(?:сум|сом|руб|р\b|₽|вон|тенге|тг|млн|\$|€|usd|won))"
@@ -909,7 +913,7 @@ CONTRACT = "Договор"                          # метка в _found: п�
 MAX_PDF, MAX_PDF_TOKENS = 10_000_000, 40_000  # примерно 40-100 страниц
 PDF_PER_PERSON, PDF_PER_DAY = 5, 50           # договоров в сутки: запросы платные
 COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда вакансию прислали после договора
-PDF_HINT = """Ещё я читаю договоры. Пришлите договор в PDF, и я найду в нём опасные условия и сравню его с вакансией. Для этого последнюю вакансию я помню 7 дней."""
+PDF_HINT = """Ещё я читаю договоры. Пришлите договор в PDF, и я поищу в нём опасные условия и сравню его с вакансией. Для этого последнюю вакансию я помню 7 дней."""
 PDF_WAIT = "Читаю договор, это займёт до минуты."
 PDF_ERRORS = {
     "empty": "Не получилось разобрать текст в этом файле. Пришлите PDF почётче.",
@@ -1264,7 +1268,7 @@ def allowed(chat_id):
 
 _talks = {}  # chat_id -> (время, реплики). Если есть база, разговор лежит только в ней: сервер перезапускается, когда ботом не пользуются
 FORGOTTEN = "Готово, я удалил наш разговор, последнюю вакансию и условия договора."
-NOT_FORGOTTEN = "Сейчас не получилось удалить. Попробуйте через минуту, а через час разговор удалится сам."
+NOT_FORGOTTEN = "Сейчас не получилось удалить. Попробуйте ещё раз через минуту. Если не выйдет, разговор сам удалится через час, а вакансия через 7 дней."
 
 
 def known(chat_id):
@@ -1303,7 +1307,7 @@ def forget(chat_id):
 def recall(chat_id):
     if stats.database():
         before = known(chat_id) or {}
-        return (before.get("private") if before.get("contract") else None) or before.get("talk") or []
+        return (before.get("private") if before.get("contract") and pdf_ready() else None) or before.get("talk") or []
     with _history_lock:
         t, turns = _talks.get(chat_id, (0, []))
         return list(turns) if time.time() - t <= HISTORY_TTL else []

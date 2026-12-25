@@ -84,16 +84,22 @@ def names(chat_id):
     return [f"sw:{name}:{fingerprint(chat_id)}" for name in MEMORY]
 
 
+# Redis выполняет это одним действием: если номер разговора уже другой, не пишется ничего
+KEEP_IF_SAME = """if (redis.call('GET', KEYS[1]) or '0') ~= ARGV[1] then return 0 end
+for i = 2, #KEYS do redis.call('SET', KEYS[i], ARGV[2 * i - 2], 'EX', ARGV[2 * i - 1]) end
+return 1"""
+
+
 def keep(chat_id, epoch=0, **items):
     """Запоминает части разговора, см. MEMORY. Сбой базы не мешает боту. epoch - номер разговора из kept():
-    если за время проверки человек нажал /forget, номер стал другим, и записанное сразу удаляется."""
+    если за время проверки человек нажал /forget, номер стал другим, и старое уже не записывается."""
     if not database():
         return
+    who = fingerprint(chat_id)
+    keys = ["sw:epoch:" + who] + [f"sw:{name}:{who}" for name in items]
+    values = [x for name, value in items.items() for x in (json.dumps(value, ensure_ascii=False), str(MEMORY[name]))]
     try:
-        commands = [["SET", f"sw:{name}:{fingerprint(chat_id)}", json.dumps(value, ensure_ascii=False), "EX", MEMORY[name]] for name, value in items.items()]
-        now = run(commands + [["GET", "sw:epoch:" + fingerprint(chat_id)]], timeout=3)[-1]
-        if int(now or 0) != epoch:
-            run([["DEL"] + names(chat_id)], timeout=3)
+        run([["EVAL", KEEP_IF_SAME, str(len(keys)), *keys, str(epoch), *values]], timeout=3)
     except Exception as e:
         print(f"память разговора: {e.__class__.__name__}", file=sys.stderr)
 
