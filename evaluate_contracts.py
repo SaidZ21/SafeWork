@@ -1,9 +1,10 @@
-"""Проверяет чтение договоров на придуманных образцах из data/contracts: нашёл ли бот всё опасное и не придумал ли лишнего.
+"""Проверяет чтение договоров и сравнение с вакансией на придуманных образцах из data/contracts.
 
 Запуск (нужен GEMINI_API_KEY в окружении или в .env):
-    python evaluate_contracts.py 3 data/contracts/answers.json     - каждый договор по 3 раза
+    python evaluate_contracts.py read 3 data/contracts/answers.json              - прочитать каждый договор 3 раза
+    python evaluate_contracts.py compare 3 data/contracts/compare_answers.json   - сравнить каждую пару 3 раза
 
-Правильные ответы лежат в expected.csv, они записаны до первого запуска. Имена и компании в образцах придуманы.
+Правильные ответы лежат в expected.csv и compare.csv, они записаны до запуска. Имена и компании в образцах придуманы.
 """
 import csv
 import json
@@ -15,68 +16,82 @@ import bot
 import contract
 
 FOLDER = Path(__file__).resolve().parent / "data" / "contracts"
+SAID = {"same": "СОВПАДАЕТ", "differs": "ОТЛИЧАЕТСЯ", "unclear": "НЕЯСНО", "absent": "НЕТ"}
+PAUSE = 5  # лимит бесплатного тарифа
 
 
-def names(text):
-    return set(text.split())
+def table(name):
+    with open(FOLDER / name, encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f))
 
 
 def attempt(work, wait=20):
+    """work() возвращает ответ или None, если модель не ответила."""
     for i in range(4):
         try:
-            return work()
+            found = work()
         except bot.PhotoError:
-            time.sleep(wait * (i + 1))
+            found = None
+        if found:
+            return found
+        time.sleep(wait * (i + 1))
     return None
 
 
-def main(times, out):
-    bot.load_env()
-    usage, ask = [], bot.gemini
-
-    def counted(model, method, *a):
-        answer = ask(model, method, *a)
-        if "usageMetadata" in answer:
-            u = answer["usageMetadata"]
-            usage.append((model, u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)))
-        return answer
-
-    bot.gemini = counted
-    results, errors = [], 0
-    with open(FOLDER / "expected.csv", encoding="utf-8-sig") as f:
-        cases = list(csv.DictReader(f))
-    for case in cases:
+def read(times):
+    results = []
+    for case in table("expected.csv"):
         pdf = (FOLDER / f"{case['№']}.pdf").read_bytes()
         for n in range(times):
-            data = attempt(lambda pdf=pdf: bot.read_contract(pdf))
-            wrong = []
+            data, wrong = attempt(lambda pdf=pdf: bot.read_contract(pdf)), []
             if not data:
                 wrong = ["нет ответа"]
             else:
-                want, got = names(case["Риски"]), {r["code"] for r in data["risks"]}
-                missing = {f for f in contract.NEEDED if data["facts"] and not data["facts"][f]} if data["kind"] in contract.CONTRACTS[:2] else set()
+                want, got = set(case["Риски"].split()), {r["code"] for r in data["risks"]}
+                missing = {f for f in contract.NEEDED if not data["facts"][f]} if data["kind"] in contract.CONTRACTS[:2] else set()
                 wrong += [f"вид {data['kind']}"] if data["kind"] != case["Вид"] else []
                 wrong += [f"ПРОПУЩЕНО {c}" for c in sorted(want - got)] + [f"лишнее {c}" for c in sorted(got - want)]
-                wrong += [f"не хватает {f}" for f in sorted(missing ^ names(case["Не хватает"]))]
-            found = None
-            if data and case["Вакансия"] and n == 0:
-                done, found = bot.compare(data, case["Вакансия"])
-                how = {name: way for name, _, _, way in found or ()}
-                if not done or (found is None) != (case["Та же работа"] == "ДРУГАЯ"):
-                    wrong.append("сравнение: не та работа или нет ответа")
-                wrong += [f"сравнение: {w} не отличается" for w in names(case["Должно отличаться"]) if how.get(w) in (None, "same")]
-                wrong += [f"сравнение: {w} {how.get(w)}" for w in names(case["Должно совпасть"]) if how.get(w) != "same"]
-            errors += bool(wrong)
+                wrong += [f"не хватает {f}" for f in sorted(missing ^ set(case["Не хватает"].split()))]
             print(f"{case['№']}, раз {n + 1}: {'; '.join(wrong) or 'верно'}", flush=True)
-            results.append({"№": case["№"], "ответ": data, "сравнение": found, "ошибки": wrong})
-            time.sleep(5)  # лимит бесплатного тарифа
-    print(f"\nПроверок: {len(results)}, с ошибками: {errors}")
-    if usage:
-        print("Токенов в среднем: вход", sum(u[1] for u in usage) // len(usage), "выход", sum(u[2] for u in usage) // len(usage), "модели", sorted({u[0] for u in usage}))
-    Path(out).write_text(json.dumps({"results": results, "usage": usage}, ensure_ascii=False, indent=1), encoding="utf-8")
+            results.append({"№": case["№"], "ответ": data, "ошибки": wrong})
+            time.sleep(PAUSE)
+    return results
+
+
+def compare(times):
+    """Условия договоров берутся из answers.json: проверяется только сравнение, а не чтение."""
+    contracts = {}
+    for r in json.loads((FOLDER / "answers.json").read_text(encoding="utf-8"))["results"]:
+        contracts.setdefault(r["№"], r["ответ"])
+    results, count = [], {}
+    for case in table("compare.csv"):
+        want = dict(pair.split("=") for pair in case["Должно получиться"].split())
+        for n in range(times):
+            answer = attempt(lambda case=case: (lambda a: a if a[0] else None)(bot.compare(contracts[case["№ договора"]], case["Вакансия"])))
+            found, wrong = answer[1] if answer else (), [] if answer else ["нет ответа"]
+            if answer and (found is None) != (case["Та же работа"] == "НЕТ"):
+                wrong.append("не понял, та же ли это работа")
+            got = {name: SAID[how] for name, _, _, how in found or ()}
+            for name, allowed in want.items() if answer and found is not None else ():
+                said = got.get(name, "ничего не сказал")
+                count[allowed, said] = count.get((allowed, said), 0) + 1
+                if said not in allowed.split("/"):
+                    wrong.append(f"{name}: {said} вместо {allowed}")
+            wrong += [f"{name}: лишнее отличие" for name, said in got.items() if said == "ОТЛИЧАЕТСЯ" and name not in want]
+            print(f"{case['№ договора']}, раз {n + 1}: {'; '.join(wrong) or 'верно'}", flush=True)
+            results.append({"№": case["№ договора"], "сравнение": found, "ошибки": wrong})
+            time.sleep(PAUSE - 1)
+    print("\nДолжно быть -> бот сказал")
+    for (allowed, said), number in sorted(count.items()):
+        print(f"  {allowed} -> {said}: {number}")
+    return results
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4 or sys.argv[1] not in ("read", "compare"):
         sys.exit(__doc__)
-    main(int(sys.argv[1]), sys.argv[2])
+    bot.load_env()
+    done = {"read": read, "compare": compare}[sys.argv[1]](int(sys.argv[2]))
+    print(f"\nПроверок: {len(done)}, с ошибками: {sum(bool(r['ошибки']) for r in done)}")
+    Path(sys.argv[3]).write_text(json.dumps({"model": bot.contract_models()[0], "date": time.strftime("%Y-%m-%d"), "results": done},
+                                            ensure_ascii=False, indent=1), encoding="utf-8")
