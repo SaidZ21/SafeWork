@@ -17,7 +17,7 @@ import contract
 
 FOLDER = Path(__file__).resolve().parent / "data" / "contracts"
 SAID = {"same": "СОВПАДАЕТ", "differs": "ОТЛИЧАЕТСЯ", "unclear": "НЕЯСНО", "absent": "НЕТ"}
-PAUSE = 5  # лимит бесплатного тарифа
+PAUSE = 1
 
 
 def table(name):
@@ -38,20 +38,32 @@ def attempt(work, wait=20):
     return None
 
 
+def mistakes(case, data):
+    """Чем прочитанный договор отличается от правильного ответа."""
+    want, got = set(case["Риски"].split()), {r["code"] for r in data["risks"]}
+    missing = {f for f in contract.NEEDED if not data["facts"][f]} if data["kind"] in contract.CONTRACTS[:2] else set()
+    return ([f"вид {data['kind']}"] if data["kind"] != case["Вид"] else []) + [f"ПРОПУЩЕНО {c}" for c in sorted(want - got)] \
+        + [f"лишнее {c}" for c in sorted(got - want)] + [f"не хватает {f}" for f in sorted(missing ^ set(case["Не хватает"].split()))]
+
+
+def compare_mistakes(case, found):
+    """(ошибки, [(что должно быть, что сказал бот)]) для одной пары договора и вакансии."""
+    if (found is None) != (case["Та же работа"] == "НЕТ"):
+        return ["не понял, та же ли это работа"], []
+    want = dict(pair.split("=") for pair in case["Должно получиться"].split())
+    got = {name: SAID[how] for name, _, _, how in found or ()}
+    pairs = [] if found is None else [(name, allowed, got.get(name, "ничего не сказал")) for name, allowed in want.items()]
+    return [f"{name}: {said} вместо {allowed}" for name, allowed, said in pairs if said not in allowed.split("/")] \
+        + [f"{name}: лишнее отличие" for name, said in got.items() if said == "ОТЛИЧАЕТСЯ" and name not in want], [pair[1:] for pair in pairs]
+
+
 def read(times):
     results = []
     for case in table("expected.csv"):
         pdf = (FOLDER / f"{case['№']}.pdf").read_bytes()
         for n in range(times):
-            data, wrong = attempt(lambda pdf=pdf: bot.read_contract(pdf)), []
-            if not data:
-                wrong = ["нет ответа"]
-            else:
-                want, got = set(case["Риски"].split()), {r["code"] for r in data["risks"]}
-                missing = {f for f in contract.NEEDED if not data["facts"][f]} if data["kind"] in contract.CONTRACTS[:2] else set()
-                wrong += [f"вид {data['kind']}"] if data["kind"] != case["Вид"] else []
-                wrong += [f"ПРОПУЩЕНО {c}" for c in sorted(want - got)] + [f"лишнее {c}" for c in sorted(got - want)]
-                wrong += [f"не хватает {f}" for f in sorted(missing ^ set(case["Не хватает"].split()))]
+            data = attempt(lambda pdf=pdf: bot.read_contract(pdf))
+            wrong = mistakes(case, data) if data else ["нет ответа"]
             print(f"{case['№']}, раз {n + 1}: {'; '.join(wrong) or 'верно'}", flush=True)
             results.append({"№": case["№"], "ответ": data, "ошибки": wrong})
             time.sleep(PAUSE)
@@ -65,22 +77,14 @@ def compare(times):
         contracts.setdefault(r["№"], r["ответ"])
     results, count = [], {}
     for case in table("compare.csv"):
-        want = dict(pair.split("=") for pair in case["Должно получиться"].split())
         for n in range(times):
             answer = attempt(lambda case=case: (lambda a: a if a[0] else None)(bot.compare(contracts[case["№ договора"]], case["Вакансия"])))
-            found, wrong = answer[1] if answer else (), [] if answer else ["нет ответа"]
-            if answer and (found is None) != (case["Та же работа"] == "НЕТ"):
-                wrong.append("не понял, та же ли это работа")
-            got = {name: SAID[how] for name, _, _, how in found or ()}
-            for name, allowed in want.items() if answer and found is not None else ():
-                said = got.get(name, "ничего не сказал")
-                count[allowed, said] = count.get((allowed, said), 0) + 1
-                if said not in allowed.split("/"):
-                    wrong.append(f"{name}: {said} вместо {allowed}")
-            wrong += [f"{name}: лишнее отличие" for name, said in got.items() if said == "ОТЛИЧАЕТСЯ" and name not in want]
+            wrong, pairs = compare_mistakes(case, answer[1]) if answer else (["нет ответа"], [])
+            for pair in pairs:
+                count[pair] = count.get(pair, 0) + 1
             print(f"{case['№ договора']}, раз {n + 1}: {'; '.join(wrong) or 'верно'}", flush=True)
-            results.append({"№": case["№ договора"], "сравнение": found, "ошибки": wrong})
-            time.sleep(PAUSE - 1)
+            results.append({"№": case["№ договора"], "сравнение": answer[1] if answer else (), "ошибки": wrong})
+            time.sleep(PAUSE)
     print("\nДолжно быть -> бот сказал")
     for (allowed, said), number in sorted(count.items()):
         print(f"  {allowed} -> {said}: {number}")
