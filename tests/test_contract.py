@@ -238,6 +238,23 @@ def whole():
     file = [b"%PDF-1.7 ..."]
     bot.urllib.request.urlopen = lambda url, timeout=0: io.BytesIO(file[0])
     check("без оплаты договоры не проверяются", "Я читаю текст, ссылки и фото" in write(10, pdf=True) and not asked)
+    # так бот работает до оплаты: база есть, договоры выключены
+    os.environ.update(KV_REST_API_URL="https://db.test", KV_REST_API_TOKEN="x")
+    who = stats.fingerprint(9)
+    check("до оплаты о договорах не рассказывает", "PDF" not in write(9, "/start") and "PDF" not in write(9, bot.BTN_TJ) and write(9, bot.BTN_RU))
+    check("до оплаты PDF не открывает", "Я читаю текст, ссылки и фото" in write(9, pdf=True) and not asked)
+    text = write(9, AD)
+    check("до оплаты вакансия проверяется, сравнения нет", text.startswith("🟢") and "договор" not in text.lower().replace("договор до выезда", "").replace("попросите договор", ""), text)
+    check("до оплаты под ответом есть кнопка для друга", bot.SHARE in [b["text"] for r in sent[-1]["reply_markup"]["inline_keyboard"] for b in r])
+    check("до оплаты хранится только разговор", [k for k in base if who in k] == ["sw:talk:" + who], [k for k in base if who in k])
+    check("до оплаты помнит разговор", write(9, "А какая там зарплата?") == say["chat"] and "2600 евро" in asked[-1][1])
+    check("до оплаты /forget говорит только о разговоре", write(9, "/forget") == bot.FORGOTTEN_TALK and "sw:talk:" + who not in base)
+    write(9, bot.BTN_TJ)
+    check("и на таджикском", write(9, "/forget") == tj.FORGOTTEN_TALK)
+    down.append(1)
+    check("до оплаты /forget без базы", write(9, "/forget") == tj.NOT_FORGOTTEN_TALK)
+    down.clear()
+    del os.environ["KV_REST_API_URL"], os.environ["KV_REST_API_TOKEN"]
     os.environ["GEMINI_PAID"] = "1"
     check("без базы тоже", "Я читаю текст, ссылки и фото" in write(10, pdf=True) and not asked)
     check("о договорах не рассказывает, пока они выключены", "PDF" not in write(10, "/start"))
@@ -248,7 +265,7 @@ def whole():
     check("договор проверен", text.startswith("⚪") and sent[0]["text"] == bot.PDF_WAIT and len(sent) == 2, text)
     check("файл видит только Gemini", asked and all("generativelanguage" in u for u, _ in asked), [u for u, _ in asked])
     check("под ответом кнопки", [b["text"] for r in sent[-1]["reply_markup"]["inline_keyboard"] for b in r] == ["🇳🇴 Правила для Норвегии", "👍 Помогло", "👎 Не помогло", "📤 Отправить другу"])
-    check("в статистике это договор, а не вакансия", counted[-1]["contract"] and not any(k.startswith("sw:ad:") for k in base), list(base))
+    check("в статистике это договор, а не вакансия", counted[-1]["contract"] and "sw:ad:" + stats.fingerprint(11) not in base, list(base))
     check("заголовки жирные", len(sent[-1]["entities"]) >= 3)
 
     text = write(11, "За сколько дней предупредить об увольнении?")

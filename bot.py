@@ -1267,6 +1267,9 @@ def allowed(chat_id):
 
 
 _talks = {}  # chat_id -> (время, реплики). Если есть база, разговор лежит только в ней: сервер перезапускается, когда ботом не пользуются
+FORGOTTEN_TALK = "Готово, я удалил наш разговор."
+NOT_FORGOTTEN_TALK = "Сейчас не получилось удалить. Попробуйте ещё раз через минуту. Если не выйдет, разговор сам удалится через час."
+# когда включены договоры, помнятся ещё вакансия и условия договора
 FORGOTTEN = "Готово, я удалил наш разговор, последнюю вакансию и условия договора."
 NOT_FORGOTTEN = "Сейчас не получилось удалить. Попробуйте ещё раз через минуту. Если не выйдет, разговор сам удалится через час, а вакансия через 7 дней."
 
@@ -1441,7 +1444,8 @@ def reply_to(text, chat_id, question=""):
     if command == "/forget":
         tajik = chat_lang(chat_id) == "tj"
         words = tj if tajik else sys.modules[__name__]
-        return words.FORGOTTEN if forget(chat_id) else words.NOT_FORGOTTEN, MAIN_TJ if tajik else MAIN
+        done, short = forget(chat_id), "" if pdf_ready() else "_TALK"
+        return getattr(words, ("" if done else "NOT_") + "FORGOTTEN" + short), MAIN_TJ if tajik else MAIN
     if speaks_tajik(text, chat_id, question):
         return menu_tj(text, chat_id, question)
     if command in ("/start", "/help"):
