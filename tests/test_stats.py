@@ -1,4 +1,5 @@
 """Проверка счётчика на базе-заглушке, без интернета и ключей: python tests/test_stats.py"""
+import io
 import json
 import os
 import sys
@@ -64,6 +65,23 @@ def main():
     text = stats.report(1)
     check("отчёт владельцу", "Людей: 2" in text and "Проверок объявлений: 3" in text and "Людей за 7 дней: 2" in text)
     check("чужому отчёт не виден", "Людей" not in stats.report(777001) and "777001" in stats.report(777001))
+    check("расходов нет, пока нет ключа OpenRouter", "ПЛАТНЫЙ" not in text)
+    os.environ["OPENROUTER_API_KEY"] = "O"
+    asked = []
+
+    def key_info(request, timeout=0):
+        asked.append((request.full_url, request.get_header("Authorization")))
+        return io.BytesIO(json.dumps({"data": answer}).encode())
+    real, stats.urllib.request.urlopen = stats.urllib.request.urlopen, key_info
+    answer = {"usage": 1.234, "usage_daily": 0.2, "limit_remaining": None}
+    check("расходы без лимита", "Сегодня: $0.20\nВсего: $1.23\n\nРЕЕСТРЫ" in stats.report(1))
+    answer["limit_remaining"] = 3.766
+    check("расходы с лимитом", "Всего: $1.23\nДо лимита ключа: $3.77" in stats.report(1))
+    check("расходы спрошены по адресу ключа", asked[0] == ("https://openrouter.ai/api/v1/key", "Bearer O"))
+    answer = None
+    check("расходы не узнать: отчёт всё равно есть", "Не получилось узнать расходы" in stats.report(1) and "Людей: 2" in stats.report(1))
+    stats.urllib.request.urlopen = real
+    del os.environ["OPENROUTER_API_KEY"]
     broken.append(1)
     stats.count(777009, "ответ")
     check("сбой базы не мешает боту", True)

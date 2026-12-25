@@ -1,6 +1,6 @@
 """Проверяет чтение договоров и сравнение с вакансией на придуманных образцах из data/contracts.
 
-Запуск (нужен GEMINI_API_KEY в окружении или в .env):
+Запуск (нужен OPENROUTER_API_KEY в окружении или в .env):
     python evaluate_contracts.py read 3 data/contracts/answers.json              - прочитать каждый договор 3 раза
     python evaluate_contracts.py compare 3 data/contracts/compare_answers.json   - сравнить каждую пару 3 раза
 
@@ -93,5 +93,5 @@ if __name__ == "__main__":
     bot.load_env()
     done = {"read": read, "compare": compare}[sys.argv[1]](int(sys.argv[2]))
     print(f"\nПроверок: {len(done)}, с ошибками: {sum(bool(r['ошибки']) for r in done)}")
-    Path(sys.argv[3]).write_text(json.dumps({"model": bot.contract_models()[0], "date": time.strftime("%Y-%m-%d"), "results": done},
+    Path(sys.argv[3]).write_text(json.dumps({"model": bot.CONTRACT_MODELS[0], "date": time.strftime("%Y-%m-%d"), "results": done},
                                             ensure_ascii=False, indent=1), encoding="utf-8")

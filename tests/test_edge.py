@@ -105,6 +105,41 @@ def photos():
     bot.post_json = real_post
     os.environ.update(CLOUDFLARE_API_TOKEN="C", CLOUDFLARE_ACCOUNT_ID="1")
     check("Cloudflare второй", bot.models()[1][2], "@cf/google/gemma-4-26b-a4b-it")
+    # платный Gemini через OpenRouter: после бесплатного и раньше чужих моделей
+    os.environ["OPENROUTER_API_KEY"] = " O "
+    paid = "google/gemini-3.5-flash-lite"
+    check("платный Gemini второй", bot.models()[1], (bot.OPENROUTER, "O", paid))
+    check("порядок для фото с платным", [m[2] for m in bot.vision_models()][:4], ["gemini-3.5-flash-lite", "gemini-3.5-flash", paid, "@cf/google/gemma-4-26b-a4b-it"])
+    seen = []
+
+    def only_paid(url, payload, headers=None, **k):
+        seen.append((url, payload, headers))
+        if payload["model"] != paid:
+            e = bot.BotError("ошибка 429")
+            e.pause = 3600
+            raise e
+        return {"choices": [{"message": {"content": "1 | Склад | Подозрительно | деньги"}}]}
+    bot.ask_model, real_post, bot.post_json = ASK, bot.post_json, only_paid
+    check("бесплатный лимит кончился: отвечает платный, помним 10 дней", bot.ask_judges("a")[1], 10)
+    check("бесплатные спрошены первыми", [p["model"] for _, p, _ in seen], ["gemini-3.5-flash-lite", "gemini-3.5-flash", paid])
+    check("адрес, ключ и сервер платного", (seen[2][0], seen[2][2], seen[2][1]["provider"], seen[2][1]["temperature"]),
+          (bot.OPENROUTER + "/chat/completions", {"Authorization": "Bearer O"}, bot.OPEN, 0))
+    check("лишнее другим не уходит", ["provider" in p for _, p, _ in seen], [False, False, True])
+    seen.clear()
+    bot.ask_judges("b")
+    check("второй раз сразу платный", [p["model"] for _, p, _ in seen], [paid])
+    bot._paused.clear()
+    bot.post_json = real_post
+    for code, want in ((402, 600), (403, 600), (400, 0), (503, 30)):
+        def refuse(*a, code=code, **k):
+            raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b""))
+        real_open, bot.urllib.request.urlopen = bot.urllib.request.urlopen, refuse
+        try:
+            real_post("https://x", {})
+        except bot.BotError as e:
+            check(f"ошибка {code}: пауза {want} с", e.pause, want)
+        bot.urllib.request.urlopen = real_open
+    del os.environ["OPENROUTER_API_KEY"]
     base, asked, busy_gemini = {}, [], [True]
 
     def answer(prompt, queue=None, **k):

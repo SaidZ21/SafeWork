@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -279,8 +280,8 @@ def post_json(url, payload, headers=None, timeout=90, what="сервис", retry
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        # 402 - у Gemini кончились деньги на платном тарифе: до пополнения отвечают запасные модели
-        pause = limit_pause(e) if e.code == 429 else 30 if e.code >= 500 else 600 if e.code == 402 else 0
+        # 402 и 403 - на OpenRouter кончились деньги или лимит ключа: до пополнения отвечают остальные модели
+        pause = limit_pause(e) if e.code == 429 else 30 if e.code >= 500 else 600 if e.code in (402, 403) else 0
         if e.code == 429 and retry and pause < 3600:  # минутный лимит бесплатного тарифа: подождать и повторить один раз
             wait = e.headers.get("Retry-After", "")
             wait = float(wait) if re.fullmatch(r"\d+(\.\d+)?", wait) else 20
@@ -317,8 +318,21 @@ class LimitError(BotError):
     """Закончился бесплатный лимит у всех моделей."""
 
 
+OPENROUTER = "https://openrouter.ai/api/v1"
+# куда OpenRouter отправляет запрос. Вакансии - туда же, где бесплатный Gemini, поэтому и ответы такие же.
+# Договоры - на серверы Google Vertex: тексты там не хранятся и не идут на обучение, оставить могут только запрос, который похож на злоупотребление
+OPEN, PRIVATE = {"only": ["google-ai-studio"], "data_collection": "deny"}, {"only": ["google-vertex"], "zdr": True}
+
+
+def paid_gemini():
+    """[Gemini за деньги через OpenRouter] или [], если ключа нет."""
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    return [(OPENROUTER, key, "google/gemini-3.5-flash-lite")] if key else []
+
+
 def models():
-    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым Gemini, вторым Cloudflare, если заданы их ключи, потом остальные.
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым бесплатный Gemini, потом он же за деньги, Cloudflare и остальные,
+    если заданы их ключи.
 
     Выбрана лёгкая модель: 22.12.2026 она отвечала за секунду, а gemini-3.8-flash был перегружен.
     """
@@ -326,6 +340,7 @@ def models():
     if os.environ.get("GEMINI_API_KEY"):
         out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
                     os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"))
+    out += paid_gemini()
     if os.environ.get("CLOUDFLARE_API_TOKEN") and os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
         account = os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
         out += [(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", os.environ["CLOUDFLARE_API_TOKEN"].strip(), m)
@@ -344,8 +359,12 @@ def vision_models():
     return with_spare([m for m in models() if any(v in m[2] for v in VISION)])
 
 
+def is_gemini(m):
+    return "gemini" in m[2]
+
+
 def with_spare(queue):
-    """После основной модели Gemini добавляет вторую: у неё отдельный лимит."""
+    """После бесплатной модели Gemini добавляет вторую: у неё отдельный лимит."""
     return [x for m in queue for x in ([m, (m[0], m[1], "gemini-3.5-flash")] if "googleapis" in m[0] else [m])]
 
 
@@ -370,6 +389,8 @@ def ask_model(prompt, queue=None, wait=90, **params):
         extra = dict(params)
         if "cloudflare" in base:  # без размышлений ответ за 1-2 секунды вместо минуты; по умолчанию там всего 256 токенов на ответ
             extra.update(chat_template_kwargs={"enable_thinking": False}, max_tokens=2000)
+        if base == OPENROUTER:
+            extra.setdefault("provider", OPEN)
         try:
             answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **extra},
                                {"Authorization": f"Bearer {key}"}, what="Языковая модель",
@@ -633,8 +654,8 @@ def ask_judges(prompt):
     """(ответ, сколько дней помнить). Сначала обе модели Gemini, запасные только если они не ответили.
     Запасные чаще пропускают обман, поэтому «Нормально» от одной проверяет вторая и берётся более строгая оценка.
     Оценка запасной модели помнится один день: потом объявление снова сможет проверить Gemini."""
-    gemini = with_spare([m for m in models() if "googleapis" in m[0]])
-    spare = [m for m in models() if "googleapis" not in m[0]]
+    gemini = with_spare([m for m in models() if is_gemini(m)])
+    spare = [m for m in models() if not is_gemini(m)]
     if spare:
         gemini, spare = awake(gemini), awake(spare) or spare
     if gemini:
@@ -908,12 +929,13 @@ def reply_to_photo(photo, caption, chat_id):
 
 # ---------- Договор в PDF ----------
 
-GEMINI = "https://generativelanguage.googleapis.com/v1beta"
-CONTRACT = "Договор"                          # метка в _found: под ответом нужны кнопки, но это не вакансия
-MAX_PDF, MAX_PDF_TOKENS = 10_000_000, 40_000  # примерно 40-100 страниц
-PDF_PER_PERSON, PDF_PER_DAY = 5, 50           # договоров в сутки: запросы платные
+CONTRACT = "Договор"                   # метка в _found: под ответом нужны кнопки, но это не вакансия
+MAX_PDF, MAX_PAGES = 10_000_000, 60    # чем длиннее документ, тем дороже запрос
+PDF_PER_PERSON, PDF_PER_DAY = 5, 50    # договоров в сутки: запросы платные
 COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда вакансию прислали после договора
+CONTRACT_MODELS = ("google/gemini-3.5-flash-lite", "google/gemini-3.6-flash")  # вторая отвечает, если первая не справилась
 PDF_HINT = """Ещё я читаю договоры. Пришлите договор в PDF, и я поищу в нём опасные условия и сравню его с вакансией. Для этого последнюю вакансию я помню 7 дней."""
+READ_CONTRACT = "Выпиши условия из этого файла. Условия в facts напиши по-русски, цитаты в quote оставь на языке договора."
 PDF_WAIT = "Читаю договор, это займёт до минуты."
 PDF_ERRORS = {
     "empty": "Не получилось разобрать текст в этом файле. Пришлите PDF почётче.",
@@ -931,9 +953,9 @@ WORD_FILE = re.compile(r"\.(docx?|odt|rtf|pages)$", re.I)
 
 
 def pdf_ready():
-    """Договоры проверяются, только если владелец включил платный тариф Gemini: на бесплатном Google может учиться
-    на присланном, а в договоре есть личные данные. Без базы нельзя считать лимит, поэтому она тоже нужна."""
-    return os.environ.get("GEMINI_PAID") == "1" and bool(os.environ.get("GEMINI_API_KEY")) and stats.database() is not None
+    """Договоры проверяются, только если есть ключ OpenRouter: на бесплатном тарифе Google может учиться на присланном,
+    а в договоре есть личные данные. Без базы нельзя считать лимит, поэтому она тоже нужна."""
+    return bool(paid_gemini()) and stats.database() is not None
 
 
 def find_pdf(message):
@@ -945,29 +967,38 @@ def find_pdf(message):
     return "word" if WORD_FILE.search(name) else None
 
 
-def gemini(model, method, payload, wait):
-    return post_json(f"{GEMINI}/models/{model}:{method}", payload, {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
-                     timeout=wait, what=f"договор, {model}", retry=False)
-
-
-def contract_models():
-    """Обычная модель и запасная. Обе Gemini: другим сервисам договор не уходит."""
-    return list(dict.fromkeys([os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite", "gemini-3.5-flash"]))
-
-
-def ask_form(contents, form, parse, wait, rules=None):
-    """Ответ Gemini по схеме, уже разобранный функцией parse. Если первая модель не справилась, спрашивает вторую."""
-    payload = {"contents": contents, "generationConfig": {"temperature": 0, "maxOutputTokens": 8000, "responseMimeType": "application/json", "responseSchema": form}}
-    if rules:
-        payload["system_instruction"] = {"parts": [{"text": rules}]}
-    for name in contract_models():
+def count_pages(data):
+    """Сколько страниц в PDF, 0 - не видно. Описания страниц бывают и внутри сжатых блоков ObjStm."""
+    page, left = rb"/Type\s*/Page\b", 20_000_000
+    found = len(re.findall(page, data))
+    for block in re.finditer(rb"/Type\s*/ObjStm\b", data):
+        start = data.find(b"stream", block.end())
+        end = data.find(b"endstream", start)
+        if start < 0 or end < 0 or left <= 0:
+            break
         try:
-            answer = gemini(name, "generateContent", payload, wait)["candidates"][0]
-            if answer.get("finishReason") != "STOP":
-                raise contract.Unclear("ответ оборван")
-            return parse("".join(p.get("text", "") for p in answer["content"]["parts"] if not p.get("thought")))
-        except (BotError, contract.Unclear, KeyError, IndexError, TypeError) as e:  # текст договора в журнал не попадает
-            print(f"договор, {name}: {e if isinstance(e, (BotError, contract.Unclear)) else e.__class__.__name__}", file=sys.stderr)
+            text = zlib.decompressobj().decompress(data[start + 6:end].lstrip(b"\r\n"), left)
+        except zlib.error:
+            continue
+        left -= len(text)
+        found += len(re.findall(page, text))
+    return found
+
+
+def ask_form(messages, form, parse, wait, **params):
+    """Ответ платного Gemini по схеме, уже разобранный функцией parse. Если первая модель не справилась, спрашивает вторую."""
+    for base, key, _ in paid_gemini():
+        for name in CONTRACT_MODELS:
+            try:
+                answer = post_json(f"{base}/chat/completions", {
+                    "model": name, "messages": messages, "max_tokens": 8000, "provider": PRIVATE, **params,
+                    "response_format": {"type": "json_schema", "json_schema": {"name": "form", "strict": True, "schema": form}},
+                }, {"Authorization": f"Bearer {key}"}, timeout=wait, what="договор", retry=False)["choices"][0]
+                if answer.get("finish_reason") != "stop" or answer.get("error"):
+                    raise contract.Unclear("ответ оборван")
+                return parse(answer["message"]["content"])
+            except (BotError, contract.Unclear, KeyError, IndexError, TypeError) as e:  # текст договора в журнал не попадает
+                print(f"договор, {name}: {e if isinstance(e, (BotError, contract.Unclear)) else e.__class__.__name__}", file=sys.stderr)
     return None
 
 
@@ -975,16 +1006,14 @@ def read_contract(data):
     """Условия договора (см. contract.parse) из файла. Файл видит только Gemini, нигде не сохраняется."""
     if b"%PDF" not in data[:1024]:
         raise PhotoError("bad")
-    contents = [{"role": "user", "parts": [{"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(data).decode()}},
-                                           {"text": "Выпиши условия из этого файла. Условия в facts напиши по-русски, цитаты в quote оставь на языке договора."}]}]
-    try:
-        if gemini(contract_models()[0], "countTokens", {"contents": contents}, 15)["totalTokens"] > MAX_PDF_TOKENS:  # этот запрос бесплатный
-            raise PhotoError("long")
-    except (BotError, KeyError, TypeError) as e:
-        print(f"договор: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
-        raise PhotoError("bad") from None
-    found = ask_form(contents, contract.FORM, lambda text: contract.parse(text, hide_personal), 60,
-                     (HERE / "prompt_contract.md").read_text(encoding="utf-8"))
+    pages = count_pages(data)
+    if pages > MAX_PAGES or not pages and len(data) > 1_000_000:
+        raise PhotoError("long")
+    file = {"filename": "dogovor.pdf", "file_data": "data:application/pdf;base64," + base64.b64encode(data).decode()}
+    found = ask_form([{"role": "system", "content": (HERE / "prompt_contract.md").read_text(encoding="utf-8")},
+                      {"role": "user", "content": [{"type": "file", "file": file}, {"type": "text", "text": READ_CONTRACT}]}],
+                     contract.FORM, lambda text: contract.parse(text, hide_personal), 60,
+                     plugins=[{"id": "file-parser", "pdf": {"engine": "native"}}])  # файл читает сам Gemini, а не чужая программа
     if not found:
         raise PhotoError("bad")
     return found
@@ -992,8 +1021,8 @@ def read_contract(data):
 
 def compare(data, ad):
     """(получилось ли, найденное) - сравнение договора с вакансией."""
-    contents = [{"role": "user", "parts": [{"text": contract.compare_prompt(data, ad)}]}]
-    found = ask_form(contents, contract.COMPARE_FORM, lambda text: (True, contract.parse_compare(text, data, hide_personal)), 20)
+    found = ask_form([{"role": "user", "content": contract.compare_prompt(data, ad)}], contract.COMPARE_FORM,
+                     lambda text: (True, contract.parse_compare(text, data, hide_personal)), 20)
     return found or (False, ())
 
 
@@ -1047,11 +1076,11 @@ ABOUT_CONTRACT = """
 
 
 def about_contract(chat_id):
-    """(добавка к правилам разговора, кого спрашивать). Условия договора видит только Gemini, запасным моделям они не уходят."""
+    """(добавка к правилам разговора, кого спрашивать). Условия договора видит только платный Gemini, остальным они не уходят."""
     data = (known(chat_id) or {}).get("contract") if pdf_ready() else None
     if not data:
-        return "", None
-    return ABOUT_CONTRACT.format(contract.notes(data)), with_spare([m for m in models() if "googleapis" in m[0]])
+        return "", {}
+    return ABOUT_CONTRACT.format(contract.notes(data)), {"queue": paid_gemini(), "provider": PRIVATE}
 
 
 # ---------- Таджикский: модель понимает, а отвечает готовый текст из texts_tj.py ----------
@@ -1179,12 +1208,12 @@ def free_tj(text, chat_id, spare):
     """Свободный ответ на таджикском. Пишут только Gemini и Gemma: модели Groq делают в таджикском грубые ошибки,
     поэтому без них человек получает готовый ответ spare."""
     note, only = about_contract(chat_id)
-    queue = only or with_spare([m for m in models() if "googleapis" in m[0] or "gemma" in m[2]])
-    if not queue:
+    only = only or {"queue": with_spare([m for m in models() if is_gemini(m) or "gemma" in m[2]])}
+    if not only["queue"]:
         return spare
     try:
         answer = ask_model([{"role": "system", "content": FREE_TJ + note}, *recall(chat_id),
-                            {"role": "user", "content": hide_personal(text)}], queue, wait=15).replace("**", "").strip()
+                            {"role": "user", "content": hide_personal(text)}], wait=15, **only).replace("**", "").strip()
     except BotError:
         return spare
     tajik = re.search("[ғӣқӯҳҷ]", answer.lower()) and not re.search("[\u0600-\u06ff]", answer)  # без арабских букв
@@ -1378,7 +1407,7 @@ def talk(text, chat_id):
     note, only = about_contract(chat_id)
     try:
         answer = ask_model([{"role": "system", "content": CHAT + note}, *recall(chat_id),
-                            {"role": "user", "content": hide_personal(text)}], only).strip()
+                            {"role": "user", "content": hide_personal(text)}], **only).strip()
     except BotError:
         return without_model(text, tajik=False)
     first = answer.splitlines()[0].strip("*`. ").upper() if answer else ""

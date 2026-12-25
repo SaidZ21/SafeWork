@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -155,7 +156,7 @@ def comparing():
 # ---------- Весь путь: файл из Telegram, база, модель, ответ ----------
 
 base, sent, asked, down = {}, [], [], []
-say = {"pdf": answer(), "compare": compared(), "chat": "В договоре написано 14 дней.", "ad": "Нормально", "tokens": 900, "finish": "STOP"}
+say = {"pdf": answer(), "compare": compared(), "chat": "В договоре написано 14 дней.", "ad": "Нормально", "finish": "stop"}
 
 
 def redis(commands, timeout=4):
@@ -196,16 +197,14 @@ def telegram(method, **p):
 def post(url, payload, headers=None, timeout=90, what="", retry=True):
     text = json.dumps(payload, ensure_ascii=False)
     asked.append((url, text))
-    if "countTokens" in url:
-        return {"totalTokens": say["tokens"]}
-    if "generateContent" in url and "Сравни условия" in text:
-        return {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": say["compare"]}]}}]}
-    if "generateContent" in url:
+    if "response_format" in payload:
+        if "Сравни условия" in text:
+            return {"choices": [{"finish_reason": "stop", "message": {"content": say["compare"]}}]}
         if say.get("during"):
             say["during"]()
         if say["pdf"] is None:
             raise bot.BotError("договор: ошибка 503")
-        return {"candidates": [{"finishReason": say["finish"], "content": {"parts": [{"text": "мысли", "thought": True}, {"text": say["pdf"]}]}}]}
+        return {"choices": [{"finish_reason": say["finish"], "message": {"content": say["pdf"]}, **say.get("extra", {})}]}
     if payload["messages"][0]["role"] == "system":
         out = "САВОЛ" if "САВОЛ" in text else say["chat"]
     else:
@@ -229,6 +228,16 @@ def write(chat, text="", pdf=False, number=None, **doc):
     bot._lang.setdefault(chat, "ru")
     bot.handle(message)
     return sent[-1]["text"] if sent else None
+
+
+def pages():
+    packed = zlib.compress(b"<< /Type /Page >> << /Type/Page/Parent 1 0 R >> << /Type /Pages /Count 2 >>")
+    block = b"%PDF-1.5\n1 0 obj << /Filter /FlateDecode /Type /ObjStm >>\r\nstream\r\n" + packed + b"\r\nendstream"
+    check("страницы внутри сжатого блока", bot.count_pages(block) == 2, bot.count_pages(block))
+    check("испорченный блок не мешает", bot.count_pages(block.replace(packed, b"zzz") + b" << /Type /Page >>") == 1)
+    check("блок без конца", bot.count_pages(b"%PDF /Type /ObjStm stream abc") == 0)
+    samples = Path(__file__).resolve().parent.parent / "data" / "contracts"
+    check("страницы в образцах", [bot.count_pages((samples / f"{n}.pdf").read_bytes()) for n in ("01", "02", "06", "20")] == [2, 1, 4, 3])
 
 
 def whole():
@@ -255,7 +264,7 @@ def whole():
     check("до оплаты /forget без базы", write(9, "/forget") == tj.NOT_FORGOTTEN_TALK)
     down.clear()
     del os.environ["KV_REST_API_URL"], os.environ["KV_REST_API_TOKEN"]
-    os.environ["GEMINI_PAID"] = "1"
+    os.environ["OPENROUTER_API_KEY"] = "O"
     check("без базы тоже", "Я читаю текст, ссылки и фото" in write(10, pdf=True) and not asked)
     check("о договорах не рассказывает, пока они выключены", "PDF" not in write(10, "/start"))
     os.environ.update(KV_REST_API_URL="https://db.test", KV_REST_API_TOKEN="x")
@@ -263,14 +272,16 @@ def whole():
 
     text = write(11, pdf=True)
     check("договор проверен", text.startswith("⚪") and sent[0]["text"] == bot.PDF_WAIT and len(sent) == 2, text)
-    check("файл видит только Gemini", asked and all("generativelanguage" in u for u, _ in asked), [u for u, _ in asked])
+    private = f'"provider": {json.dumps(bot.PRIVATE)}'
+    check("файл видит только платный Gemini", asked and all(u.startswith(bot.OPENROUTER) and private in t and '"google/gemini' in t for u, t in asked), [u for u, _ in asked])
+    check("файл читает сам Gemini", '"engine": "native"' in asked[0][1] and "data:application/pdf;base64,JVBERi0xLjc" in asked[0][1])
     check("под ответом кнопки", [b["text"] for r in sent[-1]["reply_markup"]["inline_keyboard"] for b in r] == ["🇳🇴 Правила для Норвегии", "👍 Помогло", "👎 Не помогло", "📤 Отправить другу"])
     check("в статистике это договор, а не вакансия", counted[-1]["contract"] and "sw:ad:" + stats.fingerprint(11) not in base, list(base))
     check("заголовки жирные", len(sent[-1]["entities"]) >= 3)
 
     text = write(11, "За сколько дней предупредить об увольнении?")
     check("вопрос по договору", text == say["chat"] and "УВОЛЬНЕНИЕ: за 14 дней" in asked[-1][1], asked[-1][1][-300:])
-    check("условия договора не уходят запасным моделям", all("generativelanguage" in u for u, _ in asked))
+    check("условия договора не уходят ни бесплатному Gemini, ни запасным моделям", all(u.startswith(bot.OPENROUTER) and private in t for u, t in asked), asked)
     say["compare"] = compared(ЗАРПЛАТА=("2600 евро в месяц", "ОТЛИЧАЕТСЯ"))
     text = write(11, AD)
     check("вакансия после договора сравнивается", text.startswith("🟢") and "в договоре «1800 €" in text, text)
@@ -330,7 +341,8 @@ def whole():
     check("лимит на всех", write(14, pdf=True) == bot.PDF_ERRORS["all"] and not asked)
     base.clear()
 
-    for name, change, code in (("длинный", {"tokens": 90_000}, "long"), ("модель не отвечает", {"pdf": None}, "bad"), ("ответ оборван", {"finish": "MAX_TOKENS"}, "bad"),
+    for name, change, code in (("модель не отвечает", {"pdf": None}, "bad"), ("ответ оборван", {"finish": "length"}, "bad"),
+                               ("ошибка внутри ответа", {"extra": {"error": {"code": 502, "message": "x"}}}, "bad"),
                                ("ответ не по формату", {"pdf": "Договор хороший"}, "bad"), ("паспорт", {"pdf": answer("ЛИЧНЫЙ")}, "document"),
                                ("вакансия", {"pdf": answer("ВАКАНСИЯ")}, "ad"), ("другое", {"pdf": answer("ДРУГОЕ")}, "other"), ("пусто", {"pdf": answer("ПУСТО")}, "empty")):
         old = dict(say)
@@ -340,10 +352,16 @@ def whole():
             bot._lang[20] = lang
             text = write(20, pdf=True)
             check(f"{name}, {lang}", text == errors[code] and "inline_keyboard" not in sent[-1]["reply_markup"], text)
+        say.clear()
         say.update(old)
     bot._lang[20] = "ru"
     file[0] = b"MZ not a pdf"
     check("не PDF внутри", write(20, pdf=True) == bot.PDF_ERRORS["bad"] and not asked)
+    base.clear()
+    file[0] = b"%PDF-1.7 " + b"<< /Type /Page >> " * (bot.MAX_PAGES + 1)
+    check("длинный", write(20, pdf=True) == bot.PDF_ERRORS["long"] and not asked)
+    file[0] = b"%PDF-1.7 " + b"x" * 1_100_000
+    check("большой файл, в котором не видно страниц", write(20, pdf=True) == bot.PDF_ERRORS["long"] and not asked)
     file[0] = b"%PDF" + b"x" * bot.MAX_PDF
     check("большой файл", write(20, pdf=True) == bot.PDF_ERRORS["big"] and not asked)
     file[0] = b"%PDF-1.7 ..."
@@ -364,7 +382,7 @@ def whole():
 def main():
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (parsing, comparing, whole):
+        for part in (parsing, comparing, pages, whole):
             part()
     finally:
         sys.stderr = log

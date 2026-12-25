@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import time
+import urllib.request
 import zlib
 
 DAY = 24 * 3600
@@ -247,6 +248,22 @@ def read_copy(country):
         return None
 
 
+def money():
+    """Сколько потрачено на платный Gemini. Пустая строка, если ключа OpenRouter нет."""
+    import bot
+    for address, key, _ in bot.paid_gemini():
+        try:
+            with urllib.request.urlopen(urllib.request.Request(address + "/key", headers={"Authorization": "Bearer " + key}), timeout=5) as r:
+                spent = json.load(r)["data"]
+            left = spent.get("limit_remaining")
+            return (f"ПЛАТНЫЙ GEMINI\nСегодня: ${spent['usage_daily']:.2f}\nВсего: ${spent['usage']:.2f}"
+                    + (f"\nДо лимита ключа: ${left:.2f}" if left is not None else ""))
+        except Exception as e:
+            print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
+            return "ПЛАТНЫЙ GEMINI\nНе получилось узнать расходы"
+    return ""
+
+
 def report(chat_id):
     """Ответ на /stats."""
     if not owner() or str(chat_id) != owner():
@@ -272,5 +289,6 @@ def report(chat_id):
     for c, ok, down in zip(names, marks[::2], marks[1::2]):
         dot = [".".join(reversed(d.split("-"))) if d else "" for d in (ok, down)]
         registries.append(f"{bot.FLAGS[c]} " + (f"скачан {dot[0]}" if ok else "ещё не скачан") + (f", не отвечает с {dot[1]}" if down else ""))
-    return "\n\n".join([block("ВСЕГО", total or [], people), block("СЕГОДНЯ", today or [], people_today),
-                        f"Людей за 7 дней: {people_week}", "РЕЕСТРЫ\n" + "\n".join(registries), "Ваши собственные сообщения не считаются."])
+    return "\n\n".join(filter(None, [block("ВСЕГО", total or [], people), block("СЕГОДНЯ", today or [], people_today),
+                                     f"Людей за 7 дней: {people_week}", money(), "РЕЕСТРЫ\n" + "\n".join(registries),
+                                     "Ваши собственные сообщения не считаются."]))

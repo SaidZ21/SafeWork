@@ -18,17 +18,17 @@ ANSWERS = {"СОВПАДАЕТ": "same", "ОТЛИЧАЕТСЯ": "differs", "Н�
 
 
 def box(**fields):
-    return {"type": "OBJECT", "properties": fields, "required": list(fields), "propertyOrdering": list(fields)}
+    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-TEXT, WHOLE = {"type": "STRING"}, {"type": "INTEGER"}
+TEXT, WHOLE = {"type": "string"}, {"type": "integer"}
 # схемы ответа: Gemini не может пропустить условие или придумать новое слово
-FORM = box(document={"type": "STRING", "enum": list(KINDS)}, unreadable_pages=WHOLE,
-           country={"type": "STRING", "enum": ["TJ", "KR", "RU", "DE", "AE", "UK", "PL", "NO", "CZ", "LT", "CN", "НЕТ"]},
+FORM = box(document={"type": "string", "enum": list(KINDS)}, unreadable_pages=WHOLE,
+           country={"type": "string", "enum": ["TJ", "KR", "RU", "DE", "AE", "UK", "PL", "NO", "CZ", "LT", "CN", "НЕТ"]},
            facts=box(**{key: box(text={**TEXT, "description": "Перевод на русский язык или НЕТ"}, page=WHOLE) for key in KEYS}),
-           risks={"type": "ARRAY", "items": box(code={"type": "STRING", "enum": list(RED + YELLOW)}, page=WHOLE, quote=TEXT)})
-COMPARE_FORM = box(same_job={"type": "STRING", "enum": ["ДА", "НЕТ"]},
-                   terms=box(**{key: box(vacancy=TEXT, answer={"type": "STRING", "enum": list(ANSWERS)}) for key, name in KEYS.items() if name in COMPARED}))
+           risks={"type": "array", "items": box(code={"type": "string", "enum": list(RED + YELLOW)}, page=WHOLE, quote=TEXT)})
+COMPARE_FORM = box(same_job={"type": "string", "enum": ["ДА", "НЕТ"]},
+                   terms=box(**{key: box(vacancy=TEXT, answer={"type": "string", "enum": list(ANSWERS)}) for key, name in KEYS.items() if name in COMPARED}))
 
 WORDS = {
     "red": "🔴 В договоре есть опасные условия",
