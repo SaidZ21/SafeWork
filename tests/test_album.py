@@ -136,8 +136,12 @@ def cases(where):
     bot.set_lang(n + 13, "tj")
     got = deliver(photo(n + 13, 1, "a"), photo(n + 13, 2, "b"), photo(n + 13, 3, "down"))
     same("ответ на таджикском", len(got) == 1 and got[0].startswith("2 суратро ҳамчун як эълон хондам") and "Сурати 3-ро хонда натавонистам" in got[0])
-    same("не больше 10 фото", len(deliver(*[photo(n + 14, i, "a") for i in range(1, 11)])), 1)
-    same("лимит сообщений", bot.allowed(n + 14) and len(bot._history[n + 14]), 11)
+    texts["six"] = "Шестое фото, его читать не нужно"
+    got = deliver(*[photo(n + 14, i, "a" if i < 6 else "six") for i in range(1, 11)])
+    same("десять фото, прочитаны первые пять", len(got) == 1 and "Прочитал 5 фото" in got[0] and "читаю до 5 фото, остальные не проверил" in got[0] and "Шестое" not in prompts[0])
+    same("лимит сообщений", bot.allowed(n + 14) and len(bot._history[n + 14]), 6)
+    got = deliver(*[photo(n + 17, i, x) for i, x in enumerate("abcab", 1)])
+    same("ровно пять фото", len(got) == 1 and "Прочитал 5 фото" in got[0] and "остальные" not in got[0])
     texts["long"] = "Теплица в Норвегии, работа, зарплата 5000 евро. " + "Условия хорошие. " * 390
     got = deliver(*[photo(n + 15, i, "long") for i in (1, 2, 3)])
     same("слишком много текста", len(got) == 1 and "проверил только начало" in got[0])

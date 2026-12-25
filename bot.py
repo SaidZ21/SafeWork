@@ -862,10 +862,11 @@ ALBUM_NOTES = {  # что не так с отдельными фото альб�
     "document": "Фото {n} похоже на личный документ. Не присылайте паспорт и карты ни мне, ни незнакомым людям. Удалите его из чата.",
     "bad": "Фото {n} прочитать не получилось, поэтому проверка неполная. Пришлите его ещё раз или текстом.",
     "empty": "На фото {n} не нашёл текста. Если он там есть, пришлите снимок почётче.",
+    "many": "За один раз читаю до 5 фото, остальные не проверил. Лучше пришлите вакансию текстом или ссылкой.",
     "long": "Текста очень много, поэтому проверил только начало. Остальное пришлите отдельно.",
 }
 ALBUM_QUIET, ALBUM_WAIT = 2.5, 15  # сколько секунд ждать следующее фото альбома и сколько всего
-MAX_ALBUM_TEXT = 15000
+MAX_ALBUM, MAX_ALBUM_TEXT = 5, 15000  # сколько фото альбома читаем и сколько букв в них
 NOT_OPENED = "Файлы и видео я не открываю, поэтому ответил только по тексту сообщения."
 PHOTO_ERRORS = {
     "empty": "Не нашёл на фото текста. Пришлите снимок почётче или текст объявления.",
@@ -960,13 +961,13 @@ def read_photos(photos):
         return list(pool.map(one, photos))
 
 
-def album_notes(read, cut, words):
+def album_notes(read, extra, words):
     """Строки о фото, которые не вошли в проверку: человек должен знать, что оценка не по всему объявлению."""
     found = {}
     for n, (_, code) in enumerate(read, 1):
         if code:
             found.setdefault("bad" if code == "big" else code, []).append(str(n))
-    return "".join("\n\n" + words[code].format(n=", ".join(found[code])) for code in words if code in found) + ("\n\n" + words["long"] if cut else "")
+    return "".join("\n\n" + words[code].format(n=", ".join(found[code])) for code in words if code in found) + "".join("\n\n" + words[code] for code in extra)
 
 
 def reply_to_photos(photos, caption, chat_id):
@@ -974,6 +975,8 @@ def reply_to_photos(photos, caption, chat_id):
     tajik = speaks_tajik(caption, chat_id)
     if in_trouble(caption):  # помощь важнее картинки и лимита
         return (talk_tj if tajik else talk)(caption, chat_id), MAIN_TJ if tajik else MAIN
+    extra = ["many"] if len(photos) > MAX_ALBUM else []
+    photos = photos[:MAX_ALBUM]
     if not all([allowed(chat_id) for _ in photos]):  # каждое фото - отдельный запрос к модели
         return (tj.TOO_MANY, MAIN_TJ) if tajik else (TOO_MANY, MAIN)
     telegram("sendChatAction", chat_id=chat_id, action="typing")
@@ -986,7 +989,8 @@ def reply_to_photos(photos, caption, chat_id):
             return answer, MAIN_TJ if tajik else MAIN
         return (tj.PHOTO_ERRORS if tajik else PHOTO_ERRORS)[code], MAIN_TJ if tajik else MAIN
     text = "\n\n".join(texts)
-    cut, text = len(text) > MAX_ALBUM_TEXT, text[:MAX_ALBUM_TEXT]
+    extra += ["long"] if len(text) > MAX_ALBUM_TEXT else []
+    text = text[:MAX_ALBUM_TEXT]
     tajik = tajik or is_tajik(text)
     full = (caption + "\n\n" if caption else "") + text
     if links.find_link(caption):
@@ -998,7 +1002,7 @@ def reply_to_photos(photos, caption, chat_id):
     seen = seen[:120].rsplit(" ", 1)[0] + "…" if len(seen) > 120 else seen
     words = tj if tajik else sys.modules[__name__]
     head = words.ALBUM.format(n=len(texts), text=seen) if len(texts) > 1 else words.PHOTO.format(text=seen)
-    notes = album_notes(read, cut, words.ALBUM_NOTES)
+    notes = album_notes(read, extra, words.ALBUM_NOTES)
     return head + notes + "\n\n" + answer, MAIN_TJ if tajik else MAIN
 
 
@@ -1563,7 +1567,7 @@ def reply_to(text, chat_id, question=""):
     if text == BTN_BACK:
         return "Спрашивайте или пришлите объявление.", MAIN
     if text == BTN_CHECK:
-        return "Перешлите объявление, вставьте его текст, пришлите ссылку или фото. Чем он полнее, тем точнее проверка. Несколько скриншотов одной вакансии отправьте вместе.", MAIN
+        return "Перешлите объявление, вставьте его текст, пришлите ссылку или фото. Чем он полнее, тем точнее проверка. Несколько скриншотов одной вакансии отправьте вместе, до 5 штук.", MAIN
     if text == BTN_COUNTRY or (command == "/country" and not rest):
         return "Куда собираетесь? Выберите страну.", COUNTRIES
     code = CODE_BY_NAME.get(text.lower()) or (rest.upper() if command == "/country" else None)
