@@ -4,12 +4,14 @@ Telegram и модели подставные. Тест проходит все 
 служебные слова, пустые места в тексте, обрезанные надписи, кнопки, которые ничего не делают.
 Запуск: python tests/test_screens.py
 """
+import html
 import io
 import itertools
 import json
 import os
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -159,6 +161,8 @@ def troubles():
             check(f"{lang} модель {type(error).__name__}: без вердикта", not re.search("[🔴🟡🟢]", p["text"]) and "inline_keyboard" not in p["reply_markup"], p)
         bot.ask_model = ASK
         for c in bot.registry.AUTO:
+            chat = next(_chat)
+            bot._lang[chat] = lang
             bot.judge = lambda ad, c=c: f"1 | С | Нормально | понятно\nАГЕНТСТВО | Olden Job | {c}"
             for row in (None, [], ["OLDEN JOB LTD", *ROWS[c][0][1:]], ["BIG OLDEN JOB", *ROWS[c][0][1:]]):
                 registers(**{c: row and [row] if row is not None else None})
@@ -172,10 +176,71 @@ ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW A
         "UK": [["HOPS Labour Solutions Ltd", "Ross-on-Wye", "Seasonal Worker", "Temporary Worker (A rating)"], ["HOPS Labour Solutions Ltd", "Ross-on-Wye", "Skilled Worker", "Worker (A rating)"],
                ["BIG ORANGE MEDIA LTD", "Reigate", "Skilled Worker", "Worker (A rating)"]],
         "CZ": [["Práce Všem s.r.o.", "24269166", "", "valid"], ["Jan Novák", "", "", "valid"]],
-        "LT": [["UAB „Šiaulių Darbas“", "306010666", "", "listed"]]}
+        "LT": [["UAB „Šiaulių Darbas“", "306010666", "", "listed"]],
+        "RU": [["НАДЁЖНЫЕ ЛЮДИ / НЛ", "9715399358", "", "valid"], ["СТАРЫЙ СКЛАД", "9715399359", "", "revoked"], ["ТИХИЙ СКЛАД", "9715399360", "", "paused"]],
+        "SK": [["Trenkwalder a.s.", "35861169", "Bratislava", "valid"], ["Dom Job s.r.o.", "44382669", "", "agent"]],
+        "LV": [["SIA \"7DRIVE\"", "44103123102", "Rīga", "valid"]], "HR": [["3ida employment d.o.o.", "", "Zagreb", "valid"], ["Stari Posao d.o.o.", "", "Split", "bankrupt"]],
+        "RS": [["DEKRA OUTSOURCING", "20798033", "", "valid"], ["AT AFRICA LINK", "", "", "zakaz"]], "RO": [["WORK FORCE SRL", "19063522", "Bucureşti", "valid"]]}
 
 
 REAL_LOAD = dict(registry.LOAD)
+
+
+def excel(*sheets):
+    """Настоящий, только маленький файл .xlsx: листы, в них строки, в строках {столбец: текст}."""
+    words, out = [], io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for i, rows in enumerate(sheets, start=1):
+            body = ""
+            for n, row in enumerate(rows, start=1):
+                cells = ""
+                for column, text in row.items():
+                    words.append(text)
+                    cells += f'<c r="{column}{n}" t="s"><v>{len(words) - 1}</v></c><c r="ZZ{n}" s="1"/>'
+                body += f'<row r="{n}">{cells}</row>'
+            z.writestr(f"xl/worksheets/sheet{i}.xml", f'<worksheet xmlns="{registry.XML[1:-1]}"><sheetData>{body}</sheetData></worksheet>')
+        z.writestr("xl/sharedStrings.xml", f'<sst xmlns="{registry.XML[1:-1]}">' + "".join(f"<si><t>{html.escape(w)}</t></si>" for w in words) + "</sst>")
+        z.writestr("xl/workbook.xml", f'<workbook xmlns="{registry.XML[1:-1]}" xmlns:r="urn:r"><sheets>' + "".join(f'<sheet name="{i}" r:id="r{i}"/>' for i in range(1, len(sheets) + 1)) + "</sheets></workbook>")
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="urn:x">' + "".join(f'<Relationship Id="r{i}" Target="worksheets/sheet{i}.xml"/>' for i in range(1, len(sheets) + 1)) + "</Relationships>")
+    return out.getvalue()
+
+
+def files():
+    """Реестры, которые лежат файлами: названия, отметки о запрете, старые записи и неполный файл."""
+    def rows(country, pages, least=None):
+        registry.get, registry.full = lambda url, *a, **k: next(v for k, v in pages.items() if k in url), lambda r, n: full(r, least or 1)
+        REAL_LOAD[country].cache_clear()
+        try:
+            return {x[0]: x[1:] for x in REAL_LOAD[country]()[1]}
+        except OSError:
+            return None
+        finally:
+            REAL_LOAD[country].cache_clear()
+    get, full = registry.get, registry.full
+    long = "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ"
+    link = lambda name: f'<a href="/{name}">файл</a>'.encode()
+    try:
+        found = {"chaz": excel([{"D": "название"}, {"D": f'{long} "СКЛАД",ООО "СКЛАД"', "G": "1", "N": "Отозвана"}, {"D": f'{long} "СКЛАД",ООО "СКЛАД"', "G": "1", "N": "Действует (продлена)"},
+                                {"D": f'{long} "ХЭНДИМЕНС",ООО "ХДМ"', "G": "2", "N": "Истекла"}, {"D": f"{long.lower()} «Сфера» ООО «Сфера»", "G": "3", "N": "Действует (приостановлена)"}])}
+        got = rows("RU", found)
+        check("файл России", got == {"СКЛАД": ["1", "", "valid"], "ХЭНДИМЕНС / ХДМ": ["2", "", "revoked"], "Сфера": ["3", "", "paused"]}, got)
+        check("файл России: неполный - это сбой, а не готовый список", rows("RU", found, 100) is None)
+        got = rows("SK", {"13034": link("zoznam_ADZ_k_14.12.2026.xlsx"), "13025": link("zoznam_SZU.xlsx"), "ADZ_k": excel([], [{"F": "Názov", "G": "IČO"}, {"F": "Dobrá s.r.o.", "G": "36", "K": "Košice"}, {"F": "Zlá s.r.o.", "G": "37", "D": "06.10.2014"},
+                          {"F": "Tichá s.r.o.", "G": "38", "C": "pozastavená činnosť 01.01.2020-01.01.2099"}, {"F": "Iná s.r.o.", "G": "39", "C": "pozastavená činnosť 01.01.2020-01.01.2021"}]),
+                          "SZU": excel([], [{"A": "IČO", "B": "Názov"}, {"A": "40", "B": "Sprostredkovateľ"}, {"A": "36", "B": "Dobrá s.r.o."}])})
+        check("файл Словакии", {k: v[2] for k, v in got.items()} == {"Dobrá s.r.o.": "valid", "Zlá s.r.o.": "revoked", "Tichá s.r.o.": "paused", "Iná s.r.o.": "valid", "Sprostredkovateľ": "agent"}, got)
+        got = rows("LV", {"darbiekart": link("lv/media/11426/download"), "11426": excel([{"A": "N.p.k.", "B": "x"}, {"A": "1", "B": 'SIA "A"', "C": "4", "D": "Salnas iela 1, Rīga, LV-1021", "I": "99999"}, {"A": "2", "B": 'SIA "B"', "C": "5", "D": "Rīga", "I": "40000"}, {"A": "3", "B": 'SIA "C"', "C": "6", "D": "Rīga", "I": "30.04.2099."}, {"A": "4", "B": 'SIA "D"', "C": "7", "D": "Rīga", "I": "30.04.2020."}])})
+        check("файл Латвии", got == {'SIA "A"': ["4", "Rīga", "valid"], 'SIA "B"': ["5", "Rīga", "revoked"], 'SIA "C"': ["6", "Rīga", "valid"], 'SIA "D"': ["7", "Rīga", "revoked"]}, got)
+        got = rows("HR", {"apzp": "<tr><th>Rb</th></tr><tr><td>1.</td><td> A d.o.o.</td><td>ZAGREB, Ulica 1</td><td></td></tr><tr><td>2.</td><td>B d.o.o.</td><td>SPLIT</td><td>U stečaju</td></tr>".encode()})
+        check("страница Хорватии", got == {"A d.o.o.": ["", "Zagreb", "valid"], "B d.o.o.": ["", "Split", "bankrupt"]}, got)
+        got = rows("RS", {"sektor": link("Регистар Агенција за привремено запошљавање.xlsx"), "xlsx": excel([{"F": "СТАЊЕ НА ДАН: 14.12.2026"}, {"B": "Agencija za privremeno zapošljavanje DEKRA DOO BEOGRAD", "C": "Матични број: 20798033, ПИБ: 1", "D": "Датум истека дозволе: 27.02.2099. године"},
+                          {"B": "OLD DOO", "C": "Матични број: 5", "D": "Датум истека дозволе: 27.02.2020. године"}], [{"B": "назив"}, {"B": "AT AFRICA LINK DOO Beograd"}, {"B": "АГЕНЦИЈА ЗА ПРИВРЕМЕНО ЗАПОШЉАВАЊЕ ЊЕГОШ ДОО Београд"}])})
+        check("файл Сербии", got == {"DEKRA": ["20798033", "", "valid"], "OLD": ["5", "", "revoked"], "AT AFRICA LINK": ["", "", "zakaz"], "NjEGOŠ": ["", "", "zakaz"]}, got)
+        got = rows("RO", {"registrul-national": link("Date-activi-la30-09-2026.xlsx"), "30-09": excel([{"B": "A SRL", "E": "1", "C": "SECTOR 2, BUCUREŞTI", "F": "MEDIERE A MUNCII"}, {"B": "B SRL", "E": "2", "F": "INFORMARE"}])})
+        check("файл Румынии", got == {"A SRL": ["1", "Bucureşti", "valid"]}, got)
+        check("нет ссылки на файл - это сбой", rows("LV", {"darbiekart": b"<html></html>"}) is None)
+    finally:
+        registry.get, registry.full = get, full
 
 
 def registers(**rows):
@@ -199,7 +264,7 @@ def agencies():
         bot._lang[chat] = lang
         return say(f"{lang} фирма {name} {[c for c, v in rows.items() if v is None]}", chat, text="/agency " + name)["text"]
     check("найдено", "🇵🇱 «Olden Job» есть в официальном реестре Польши\n- OLDEN JOB SP. Z O.O., Gdańsk, № 34180, работает с иностранцами" in ask("ru", "Olden Job"))
-    check("найдено: где ещё нет", "В реестрах Норвегии, Великобритании, Чехии и Литвы такого названия нет." in ask("ru", "Olden Job"))
+    check("найдено: где ещё нет", "В реестрах остальных стран, где я ищу, такого названия нет." in ask("ru", "Olden Job"))
     check("найдено русскими буквами", "есть в официальном реестре Польши" in ask("ru", "олден джоб"))
     check("виды виз в одной строке", "HOPS Labour Solutions Ltd, Ross-on-Wye, даёт визы Seasonal Worker, Skilled Worker" in ask("ru", "HOPS Labour Solutions"))
     for name in ("Stop Job", "Bad Crew", "Wait Crew", "Odd Crew"):
@@ -213,14 +278,20 @@ def agencies():
     check("Чехия: без номера нет пустого места", "- Jan Novák, разрешение действует" in text, text)
     text = ask("tj", "Siauliu Darbas UAB")
     check("Литва: находим и без местных букв", "🇱🇹" in text and "№ 306010666, метавонад коргаронро ба ширкатҳои дигар фиристад" in text, text)
+    text = ask("ru", "Надежные люди")
+    check("Россия: русское название и буква ё", "🇷🇺 «Надежные люди» есть в официальном реестре России" in text and "№ 9715399358, разрешение действует" in text, text)
+    for name, ru, tajik in (("Старый склад", "Без аккредитации эта фирма не может", "Бе иҷозати Роструд"), ("Тихий склад", "ПРИОСТАНОВЛЕНА", "БОЗДОШТА"), ("AT Africa Link", "ЗАПРЕЩЕНА", "МАНЪ"), ("Stari Posao", "БАНКРОТСТВО", "МУФЛИС")):
+        check(f"новые страны, предупреждаем: {name}", ru in ask("ru", name) and tajik in ask("tj", name), ask("ru", name))
+    for name, country in (("Trenkwalder", "Словакии"), ("7drive", "Латвии"), ("3ida employment", "Хорватии"), ("Dekra Outsourcing", "Сербии"), ("Work Force", "Румынии")):
+        check(f"новые страны, нашли: {name}", f"есть в официальном реестре {country}" in ask("ru", name), ask("ru", name))
     text = ask("ru", "Дилшод Тревел")
-    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах Норвегии, Польши, Великобритании, Чехии и Литвы.") and "Минтруде" in text and "латиницей" in text, text)
+    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах Норвегии, Польши, Великобритании, Чехии, Литвы, России, Словакии, Латвии, Хорватии, Сербии и Румынии.") and "Минтруде" in text and "латиницей" in text, text)
     text = ask("ru", "Nobody", NO=None, PL=None)
-    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в реестрах Великобритании, Чехии и Литвы.\n\nРеестры Норвегии и Польши сейчас не отвечают"), text)
+    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в реестрах Великобритании, Чехии, Литвы, России, Словакии, Латвии, Хорватии, Сербии и Румынии.\n\nРеестры Норвегии и Польши сейчас не отвечают"), text)
     check("не ответил: даём ссылки, где искать самому", all(bot.registry.PAGE[c] in text for c in ("NO", "PL")) and bot.registry.PAGE["UK"] not in text and "Godkjent" in text, text)
     text = ask("ru", "Olden Job", NO=None)
     check("уже нашли в другой стране: лишних ссылок нет", "Реестр Норвегии сейчас не отвечает" in text and "https://" not in text, text)
-    text = ask("tj", "Nobody", NO=None, PL=None, UK=None, CZ=None, LT=None)
+    text = ask("tj", "Nobody", **dict.fromkeys(bot.registry.AUTO))
     check("не ответил ни один", "ҳоло ҷавоб намедиҳанд" in text and "нест." not in text and all(x in text for x in bot.registry.PAGE.values()), text)
 
     registers()
@@ -230,6 +301,15 @@ def agencies():
         banned = (country, agency) not in (("NO", "Nord Crew"), ("PL", "Olden Job"))  # остальным нельзя работать, или в этой стране их нет в реестре
         check(f"{lang} {country} {agency}: с запретом на работу зелёного нет", text.startswith("🟡" if banned else "🟢"), text)
         check(f"{lang} {country} {agency}: совет не повторяется", text.count("сайт") <= (2 if "нест" in text or "нет в" in text else 1) or banned, text)
+    bot.judge = JUDGE
+
+    ads = {"ru": "Агентство {} приглашает на склад в {}. Зарплата 1500 евро в месяц, жильё есть, договор до выезда.", "direct": "Завод {} ищет сварщика в {}. Зарплата 150000 рублей в месяц, договор, работодатель напрямую."}
+    for agency, place, code, kind, start, words in (("Старый склад", "Москве", "RU", "ru", "🟡", "Роструда"), ("Надёжные люди", "Москве", "RU", "ru", "🟢", "есть в официальном реестре России"), ("Stari Posao", "Хорватии", "нет", "ru", "🟡", "банкротство"),
+                                                    ("Trenkwalder", "Словакии", "нет", "ru", "🟢", "есть в официальном реестре Словакии"), ("Уралмаш", "Екатеринбурге", "RU", "direct", "🟢", ""),
+                                                    ("Старый склад", "Екатеринбурге", "RU", "direct", "🟢", "")):
+        bot.judge = lambda ad, a=agency, c=code: f"1 | С | Нормально | понятно\nАГЕНТСТВО | {a} | {c}"
+        text = say(f"новые страны в объявлении: {agency}", text=ads[kind].format(agency, place))["text"]
+        check(f"новые страны в объявлении: {agency}", text.startswith(start) and words in text and (kind != "direct" or "реестр" not in text), text)
     bot.judge = JUDGE
 
     base, real, was, day = {}, bot.stats.run, bot.stats.database, bot.stats.day
@@ -252,7 +332,7 @@ def agencies():
     try:
         bot.stats.day = lambda shift=0: "2026-12-24"
         ask("ru", "Olden Job")
-        check("копии сохранены", {k for k in base if k.startswith("sw:reg") and k.count(":") == 2} == {"sw:reg:NO", "sw:reg:PL", "sw:reg:CZ", "sw:reg:LT"}, list(base))
+        check("копии сохранены", {k for k in base if k.startswith("sw:reg") and k.count(":") == 2} == {"sw:reg:" + c for c in bot.registry.AUTO if c != "UK"}, list(base))
         check("копия за сегодня: сайт не нужен", "есть в официальном реестре Польши" in ask("ru", "Olden Job", PL=None) and "копии" not in ask("ru", "Olden Job", PL=None))
         bot.stats.day = lambda shift=0: "2027-01-10"
         text = ask("ru", "Olden Job", PL=None)
@@ -272,7 +352,7 @@ def agencies():
             sent.clear()
             lines = bot.refresh_registries()
             told.append([p["text"] for p in sent])
-            check(f"обновление {date}: два реестра скачаны, один молчит", [("записей" in x) for x in lines] == [True, False, True, True, True], lines)
+            check(f"обновление {date}: все реестры скачаны, один молчит", [("записей" in x) for x in lines] == [c != "PL" for c in bot.registry.AUTO], lines)
         check("владельцу написали один раз, на третий день", [len(t) for t in told] == [0, 0, 0, 1, 0], told)
         check("обновлять чаще раза в час нельзя", bot.refresh_registries() == ["Реестры уже проверялись меньше часа назад."])
         check("статистика: даты реестров", "🇳🇴 скачан 05.02.2027" in bot.stats.report(77) and "🇵🇱 ещё не скачан, не отвечает с 01.02.2027" in bot.stats.report(77), bot.stats.report(77))
@@ -310,7 +390,7 @@ STORIES = {
 LANDS = {"Работа в Лаосе. Учитель английского языка в школе": None, "Омӯзгори забони англисӣ": None, "нужен корейский язык": None, "забони кореягӣ лозим": None,
          "Звонить Герман Петрович": None, "забони олмонӣ": None, "выполнять указания мастера": None, "Норвежский язык не нужен": None,
          "ферма в Англии": "UK", "Ба Англия": "UK", "Сезонка в Великобритании": "UK", "завод в Корее": "KR", "Ба Кореяи Ҷанубӣ": "KR", "Казань, пекарь": "RU", "работа в Германии": "DE",
-         "Ба Олмон": "DE", "завод в Чехии": "CZ", "Прага, склад": "CZ", "Ба Чехия": "CZ", "склад в Литве": "LT", "Вильнюс, водитель": "LT", "завод в Китае": "CN", "Ба Чин": "CN", "магазин у метро Китай-город": None,
+         "Ба Олмон": "DE", "завод в Чехии": "CZ", "Прага, склад": "CZ", "Ба Чехия": "CZ", "склад в Литве": "LT", "Вильнюс, водитель": "LT", "завод в Китае": "CN", "склад в Словакии": "SK", "Рига, водитель": "LV", "Стройка в Хорватии": "HR", "завод в Сербии": "RS", "Ба Руминия": "RO", "стройка в Румынии": "RO", "Ба Чин": "CN", "магазин у метро Китай-город": None,
          "ищем китаянку-переводчицу": None, "рыбзавод, Норвегия": "NO", "Дар Норвежа": "NO", "склад в Польше": "PL", "Ба Полша": "PL", "отель, Дубай": "AE"}
 NOT_YET = {"мы ещё не заплатили, просят 500 долларов": "ПУЛ", "я не заплатил им, что делать": None, "я ещё не отправил деньги": None, "фирмы заплатили за билет": None,
            "я не отправил им паспорт": None, "я пока не перевёл 300 долларов": None, "мы уже заплатили агентству": "ОБМАНУЛИ", "я вчера перевёл им 300 долларов": "ОБМАНУЛИ",
@@ -476,6 +556,7 @@ def lithuania():
     finally:
         registry.urllib.request.build_opener = was
         load.cache_clear()
+    files()
     registers()
     calls, slow = [], bot.registry.LOAD["LT"]
     bot.registry.LOAD["LT"] = lambda: calls.append(1) or slow()

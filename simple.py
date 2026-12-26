@@ -239,7 +239,10 @@ def small_talk(text):
 COUNTRIES = [("KR", r"\bкоре(?:я(?!г)|[йюеи](?!ск))|\bсеул|\bkorea\b|\bseoul\b"), ("RU", r"\bросси|\bрусия|\bрусси|\bмоскв|\bмаскав|\bпитер|петербург|\bказан[ьи]\b|\bпатент|\brussia\b|\bmoscow\b"), ("DE", r"\bгермани|\bолмон(?!ӣ)|\bберлин|\bgermany\b|\bberlin\b"),
              ("AE", r"\bоаэ\b|\bдуба[йи]|\bэмират|\bаморот|\buae\b|\bdubai\b|\babu\s+dhabi\b"), ("UK", r"\bангли(?!йск|с)|британ|\bлондон|\bunited\s+kingdom\b|\buk\b|\bengland\b|\blondon\b"),
              ("PL", r"\bпольш|\bполша|\bваршав|\bpoland\b|\bwarsaw\b"), ("CZ", r"\bчехи|\bпраг[аеиу]\b|\bбрно\b|\bczech\b|\bprague\b"), ("LT", r"\bлитв[аеуы]|\bвильнюс|\bкаунас|\blithuania\b|\bvilnius\b"),
-             ("CN", r"\bкита(?:й|я|ю|е|ем)\b(?!-город)|\bпекин|\bшанха|\bгуанчжоу|\bшэньчжэн|\bчин\b|\bхитой|\bchina\b|\bguangzhou\b"), ("NO", r"\bнорвег(?!\w*\s+язык)|\bнорвежа|\bосло\b|\bnorway\b|\boslo\b")]
+             ("CN", r"\bкита(?:й|я|ю|е|ем)\b(?!-город)|\bпекин|\bшанха|\bгуанчжоу|\bшэньчжэн|\bчин\b|\bхитой|\bchina\b|\bguangzhou\b"), ("NO", r"\bнорвег(?!\w*\s+язык)|\bнорвежа|\bосло\b|\bnorway\b|\boslo\b"),
+             ("SK", r"\bсловаки[яйюеи]|\bбратислав|\bslovakia\b|\bbratislava\b"), ("LV", r"\bлатви[яйюеи]|\bриг[аеиу]\b|\blatvia\b|\briga\b"),
+             ("HR", r"\bхорвати[яйюеи]|\bзагреб|\bcroatia\b|\bzagreb\b"), ("RS", r"\bсерби[яйюеи]|\bбелград|\bserbia\b|\bbelgrade\b"),
+             ("RO", r"\bр[уо]м[иы]ни[яйюеи]|\bбухарест|\bromania\b|\bbucharest\b")]
 
 
 def country(text):

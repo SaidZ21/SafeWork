@@ -6,10 +6,16 @@
   UK  Великобритания  - реестр работодателей-спонсоров виз (Home Office)
   CZ  Чехия           - реестр агентств занятости Министерства труда
   LT  Литва           - список компаний временного трудоустройства (инспекция труда VDI)
+  RU  Россия          - реестр аккредитованных агентств занятости Роструда
+  SK  Словакия        - агентства и посредники из списков ÚPSVaR
+  LV  Латвия          - агентства с лицензией NVA
+  HR  Хорватия        - агентства из списка Министерства труда
+  RS  Сербия          - агентства временного трудоустройства из реестра Министерства труда
+  RO  Румыния         - посредники из реестра ANOFM
 
 Подсказки, как проверить вручную (у этих стран нет открытого реестра для скрипта
 или проверка устроена иначе):
-  TJ Таджикистан, KR Корея, RU Россия, DE Германия, AE ОАЭ, CN Китай
+  TJ Таджикистан, KR Корея, DE Германия, AE ОАЭ, CN Китай
 
 Примеры:
   python check_registry.py "Olden Job"                # все автоматические реестры
@@ -19,6 +25,7 @@
 """
 import argparse
 import csv
+import datetime
 import functools
 import html
 import http.cookiejar
@@ -30,6 +37,8 @@ import time
 import unicodedata
 import urllib.parse
 import urllib.request
+import zipfile
+from xml.etree import ElementTree
 
 UA = {"User-Agent": "SafeWork/1.0 (https://github.com/SaidZ21/SafeWork)"}
 
@@ -39,9 +48,11 @@ LEGAL_FORMS = [
     "SP Z O O", "SP ZOO", "SPÓŁKA AKCYJNA", "LIMITED", "LTD", "PLC", "LLP",
     "ASA", "AS", "NUF", "AB", "GMBH", "OOO", "ООО",
     "SPOL S R O", "S R O", "SRO", "A S", "UZDAROJI AKCINE BENDROVE", "MAZOJI BENDRIJA", "UAB", "MB", "VSI",
+    "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ", "АКЦИОНЕРНОЕ ОБЩЕСТВО", "ЧАСТНОЕ АГЕНТСТВО ЗАНЯТОСТИ", "ЧАЗ", "ПАО", "ЗАО", "АО",
+    "SABIEDRĪBA AR IEROBEŽOTU ATBILDĪBU", "SIA", "ZA PRIVREMENO ZAPOŠLJAVANJE", "J D O O", "D O O", "DOO", "S R L", "SRL", "S C",
 ]
 PLAIN = {c: unicodedata.normalize("NFKD", chr(c))[0] for c in range(0xC0, 0x250) if unicodedata.decomposition(chr(c))}
-PLAIN.update(str.maketrans({"Ł": "L", "ł": "l", "Ø": "O", "ø": "o", "Đ": "D", "đ": "d", "Æ": "AE", "æ": "ae", "ß": "ss"}))
+PLAIN.update(str.maketrans({"Ł": "L", "ł": "l", "Ø": "O", "ø": "o", "Đ": "D", "đ": "d", "Æ": "AE", "æ": "ae", "ß": "ss", "Ё": "Е", "ё": "е"}))
 
 
 def plain(name):
@@ -68,7 +79,8 @@ def get(url, data=None, headers=None):
     h = dict(UA, **(headers or {}))
     req = urllib.request.Request(url, data=data, headers=h)
     if not urllib.request.getproxies():  # сайт лежит: узнаём об этом за секунды, а не за две минуты
-        socket.create_connection((urllib.parse.urlsplit(url).hostname, 443), timeout=5).close()
+        site = urllib.parse.urlsplit(url)
+        socket.create_connection((site.hostname, 443 if site.scheme == "https" else 80), timeout=5).close()
     with urllib.request.urlopen(req, timeout=40) as r:
         return r.read()
 
@@ -148,11 +160,171 @@ def load_lithuania(pause=0.3):
     return time.strftime("%Y-%m-%d"), rows
 
 
+# ---------- Реестры, которые страны выкладывают файлом Excel или одной страницей ----------
+
+RU_FILE = "https://rostrud.gov.ru/upload/odata/chaz.xlsx"
+SK_PAGE = "https://www.upsvr.gov.sk/sluzby-zamestnanosti/nestatne-sluzby-zamestnanosti/agentury-docasneho-zamestnavania.html?page_id=13034"
+SK_PAGE2 = "https://www.upsvr.gov.sk/sluzby-zamestnanosti/nestatne-sluzby-zamestnanosti/sprostredkovanie-zamestnania-za-uhradu.html?page_id=13025"
+LV_PAGE = "https://www.nva.gov.lv/lv/darbiekartosanas-pakalpojumi"
+HR_PAGE = "http://apzp.mrms.hr/Home/Agencije"
+RS_PAGE = "https://www.minrzs.gov.rs/sr/registri/sektor-za-rad-i-zaposljavanje"
+RO_PAGE = "https://www.anofm.ro/registrul-national-al-furnizorilor-de-servicii-de-ocupare-acreditati/"
+XML = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+
+def excel(data):
+    """Листы файла .xlsx: в каждом список строк {буква столбца: текст}."""
+    book = zipfile.ZipFile(io.BytesIO(data))
+    read = lambda name: ElementTree.fromstring(book.read(name))
+    words = ["".join(t.text or "" for t in s.iter(XML + "t")) for s in read("xl/sharedStrings.xml")]
+    files = {r.get("Id"): r.get("Target") for r in read("xl/_rels/workbook.xml.rels")}
+    out = []
+    for sheet in read("xl/workbook.xml").iter(XML + "sheet"):
+        target = files[next(v for k, v in sheet.attrib.items() if k.endswith("}id"))]
+        rows = []
+        for row in read("xl/" + target.removeprefix("/xl/")).iter(XML + "row"):
+            cells = {}
+            for c in row.iter(XML + "c"):
+                value = c.find(XML + "v")
+                text = "".join(t.text or "" for t in c.iter(XML + "t")) if value is None else words[int(value.text)] if c.get("t") == "s" else value.text
+                if text and text.strip():
+                    cells[re.match("[A-Z]+", c.get("r")).group()] = " ".join(text.split())
+            rows.append(cells)
+        out.append(rows)
+    return out
+
+
+def file_link(page, words):
+    """Адрес файла на странице реестра: имя файла меняется при каждом обновлении."""
+    text = get(page).decode("utf-8", "replace")
+    links = [html.unescape(x) for x in re.findall(r'href="([^"]+)"', text)]
+    found = next((x for x in links if re.search(words, urllib.parse.unquote(x), re.I)), None)
+    if not found:
+        raise OSError("на странице реестра нет файла")
+    return urllib.parse.quote(urllib.parse.urljoin(page, found), safe=":/?&=%+")
+
+
+def day_in(text):
+    """«…k_14.12.2026_1.xlsx» -> 2026-12-14. Если даты нет, сегодня."""
+    found = re.findall(r"(\d\d)[.-](\d\d)[.-](20\d\d)", text)
+    return "-".join(reversed(found[-1])) if found else time.strftime("%Y-%m-%d")
+
+
+def full(rows, least):
+    """Одна строка на фирму, самая хорошая из её записей. Если строк подозрительно мало, файл изменился и верить ему нельзя."""
+    best, order = {}, ("valid", "agent", "bankrupt", "paused", "revoked", "zakaz")
+    for x in rows:
+        key = x[1] or norm(x[0])
+        if key not in best or order.index(x[3]) < order.index(best[key][3]):
+            best[key] = x
+    if len(best) < least:
+        raise OSError("реестр пришёл не целиком")
+    return list(best.values())
+
+
+RU_FORM = r"\b(?:ООО|ПАО|НАО|ЗАО|ОАО|АО)\b"
+
+
+def russian_name(text):
+    """«ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "ХЭНДИМЕНС",ООО "ХДМ"» -> «ХЭНДИМЕНС / ХДМ»."""
+    text = re.sub(r"(?:общество с ограниченной ответственностью|(?:публичное |закрытое |открытое )?акционерное общество)", "ООО", text, flags=re.I)
+    names = [n for n in (" ".join(re.sub(r"[\"«»“”]", " ", part).split()).strip(" ,") for part in re.split(RU_FORM, text, flags=re.I)) if n]
+    out = []
+    for n in names:
+        if norm(n) not in map(norm, out):
+            out.append(n)
+    return " / ".join(out[:2])
+
+
+@functools.lru_cache(None)
+def load_russia():
+    """Реестр аккредитованных агентств Роструда. Отозванные тоже нужны: о них бот предупреждает."""
+    state = lambda s: "paused" if "приостан" in s else "valid" if s.startswith("действует") else "revoked"
+    rows = [[russian_name(x["D"]), x.get("G", ""), "", state(x.get("N", "").lower())] for x in excel(get(RU_FILE))[0][1:] if x.get("D")]
+    return time.strftime("%Y-%m-%d"), full([x for x in rows if x[0]], 1000)
+
+
+@functools.lru_cache(None)
+def load_slovakia():
+    """Агентства временного трудоустройства и посредники. Это два разных списка одного ведомства."""
+    link, today, rows = file_link(SK_PAGE, r"zoznam_ADZ.*\.xlsx"), time.strftime("%Y%m%d"), []
+    for x in excel(get(link))[1]:
+        if not x.get("F") or not x.get("G", "").replace(" ", "").isdigit():
+            continue
+        stop = re.findall(r"pozastav[^\d]*(\d\d)\.(\d\d)\.(\d{4})\s*-\s*(\d\d)\.(\d\d)\.(\d{4})", x.get("C", ""), re.I)
+        paused = any(a[2] + a[1] + a[0] <= today <= a[5] + a[4] + a[3] for a in stop)
+        rows.append([x["F"], x["G"].replace(" ", ""), x.get("K", ""), "revoked" if x.get("D") or x.get("E") else "paused" if paused else "valid"])
+    rows = full(rows, 300)
+    known = {x[1] for x in rows if x[3] == "valid"}
+    agents = [[x["B"], x["A"], "", "agent"] for x in excel(get(file_link(SK_PAGE2, r"zoznam_SZU.*\.xlsx")))[1] if x.get("B") and x.get("A", "").isdigit()]
+    return day_in(link), full([x for x in rows if x[3] != "agent"] + [x for x in agents if x[1] not in known], 1000)
+
+
+@functools.lru_cache(None)
+def load_latvia():
+    """Лицензии Государственного агентства занятости NVA. Срок в файле записан или датой, или числом дней."""
+    today, rows = datetime.date.today(), []
+    for x in excel(get(file_link(LV_PAGE, r"/media/11426/")))[0]:
+        if x.get("A", "").isdigit() and x.get("B"):
+            days, date = re.fullmatch(r"(\d{5})(?:\.0)?", x.get("I", "")), re.search(r"(\d\d)\.(\d\d)\.(\d{4})", x.get("I", ""))
+            until = datetime.date(1899, 12, 30) + datetime.timedelta(int(days.group(1))) if days else datetime.date(*map(int, reversed(date.groups()))) if date else today
+            city = [p.strip() for p in x.get("D", "").split(",") if not re.search(r"LV\W?\d", p)]
+            rows.append([x["B"], x.get("C", ""), city[-1] if city else "", "valid" if until >= today else "revoked"])
+    return today.isoformat(), full(rows, 100)
+
+
+@functools.lru_cache(None)
+def load_croatia():
+    rows = []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", get(HR_PAGE).decode("utf-8", "replace"), re.S):
+        x = [" ".join(html.unescape(re.sub("<[^>]+>", " ", td)).split()) for td in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+        if len(x) > 3 and x[1]:
+            rows.append([x[1], "", x[2].split(",")[0].title(), "bankrupt" if "stečaj" in x[3] else "paused" if "mirovanj" in x[3] else "valid"])
+    return time.strftime("%Y-%m-%d"), full(rows, 200)
+
+
+@functools.lru_cache(None)
+def load_serbia():
+    """Агентства временного трудоустройства. На втором листе фирмы, которым эту работу запретили."""
+    active, banned = excel(get(file_link(RS_PAGE, r"привремено.*\.xlsx")))[:2]
+    today, rows = time.strftime("%Y-%m-%d"), []
+    for x in active[1:]:
+        if x.get("B") and x.get("C"):
+            number = re.search(r"Матични број:?\s*(\d+)", x["C"])
+            until = re.findall(r"истека[^:]*:\s*(\d\d)\.(\d\d)\.(\d{4})", x.get("D", ""))
+            over = until and "-".join(reversed(until[-1])) < today or re.search("одузет|укинут|престан", x.get("E", ""), re.I)
+            rows.append([serbian_name(x["B"]), number.group(1) if number else "", "", "revoked" if over else "valid"])
+    rows += [[serbian_name(x["B"]), "", "", "zakaz"] for x in banned[1:] if x.get("B")]
+    return day_in(active[0].get("F", "")), full(rows, 50)
+
+
+SERBIAN = dict(zip("АБВГДЂЕЖЗИЈКЛЉМНЊОПРСТЋУФХЦЧЏШабвгдђежзијклљмнњопрстћуфхцчџш",
+                   "A B V G D Đ E Ž Z I J K L Lj M N Nj O P R S T Ć U F H C Č Dž Š a b v g d đ e ž z i j k l lj m n nj o p r s t ć u f h c č dž š".split()))
+
+
+def serbian_name(text):
+    """«Agencija za privremeno zapošljavanje DEKRA OUTSOURCING DOO BEOGRAD» -> «DEKRA OUTSOURCING». Кириллица переводится в латиницу."""
+    text = "".join(SERBIAN.get(c, c) for c in text)
+    text = re.sub(r"agencija za (?:privremeno )?zapo[sš]ljavanje", " ", text, flags=re.I)
+    parts = [" ".join(p.split()).strip(" -,") for p in re.split(r"\bd\.?\s?o\.?\s?o\b\.?", text, flags=re.I)]
+    return next((p for p in parts if p), text.strip())
+
+
+@functools.lru_cache(None)
+def load_romania():
+    """Фирмы, которым разрешено посредничество в трудоустройстве. В файле есть и те, кто только консультирует, они не нужны."""
+    link = file_link(RO_PAGE, r"activi.*\.xlsx")
+    rows = [[x["B"], x.get("E", ""), x.get("C", "").split(",")[-1].strip().title(), "valid"] for x in excel(get(link))[0] if "MEDIERE" in x.get("F", "") and x.get("B")]
+    return day_in(link), full(rows, 200)
+
+
 # Страницы, где человек может поискать сам, если реестр не ответил боту
 PAGE = {"NO": "https://www.arbeidstilsynet.no/bemanningsvirksomhet/", "PL": "https://stor.praca.gov.pl/portal/#/kraz",
         "UK": "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers",
-        "CZ": "https://mpsv.gov.cz/hledani-agentur-prace", "LT": LT_PAGE}
-LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk, "CZ": load_czechia, "LT": load_lithuania}
+        "CZ": "https://mpsv.gov.cz/hledani-agentur-prace", "LT": LT_PAGE,
+        "RU": "https://rostrud.gov.ru/reyestr/akkreditatsiya-chastnykh-agentstv-zanyatosti/", "SK": SK_PAGE, "LV": LV_PAGE, "HR": HR_PAGE, "RS": RS_PAGE, "RO": RO_PAGE}
+LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk, "CZ": load_czechia, "LT": load_lithuania,
+        "RU": load_russia, "SK": load_slovakia, "LV": load_latvia, "HR": load_croatia, "RS": load_serbia, "RO": load_romania}
 AUTO = list(LOAD)
 
 
@@ -165,23 +337,26 @@ def search(name, rows):
         return [], []
     hint = max(key.split(), key=len)  # быстрый отбор: в британском реестре больше 140 тысяч строк
     hits = [x for x in rows if hint in plain(x[0]).upper() and match(name, x[0])]
-    exact = [x for x in hits if any(norm(part) == key for part in re.split(r"\bt/a\b|\btrading as\b", x[0], flags=re.I))]
+    exact = [x for x in hits if any(norm(part) == key for part in re.split(r"\bt/a\b|\btrading as\b| / ", x[0], flags=re.I))]
     return exact, sorted((x for x in hits if x not in exact), key=lambda x: (not norm(x[0]).startswith(key), len(x[0])))
 
 
 WORDS = {"Godkjent": "одобрено", "Ikke godkjent": "НЕ одобрено", "Søknad under behandling": "заявка ещё рассматривается, пока НЕ одобрено", "tak": "работает с иностранцами", "nie": "с иностранцами не работает",
          "zakaz": "деятельность ЗАПРЕЩЕНА", "zawieszona": "деятельность ПРИОСТАНОВЛЕНА", "visa": "даёт визы",
-         "valid": "разрешение действует", "listed": "может отправлять работников в другие фирмы"}
+         "valid": "разрешение действует", "listed": "может отправлять работников в другие фирмы", "paused": "работа ПРИОСТАНОВЛЕНА", "revoked": "разрешение ОТОЗВАНО или закончилось",
+         "bankrupt": "идёт БАНКРОТСТВО", "agent": "посредник, зарегистрирован"}
 
 
 def problem(country, row):
-    """Почему через это агентство нельзя ехать, хотя в реестре оно есть: stopped, foreigners или None.
+    """Почему через это агентство нельзя ехать, хотя в реестре оно есть: stopped, foreigners, lapsed, bankrupt или None.
     В Норвегии работать можно только с одобрением: «заявка рассматривается» и незнакомый статус тоже не годятся."""
     if country == "NO":
         return None if row[3].strip().lower() == "godkjent" else "stopped"
     if country == "PL":
         return "stopped" if row[4] else "foreigners" if row[3] == "nie" else None
-    return None
+    if row[3] in ("paused", "revoked", "zakaz"):
+        return "lapsed" if country == "RU" else "stopped"  # в России без аккредитации нельзя только отправлять работников в другие компании
+    return "bankrupt" if row[3] == "bankrupt" else None
 
 
 def describe(country, rows, words=WORDS, most=3):
@@ -205,6 +380,7 @@ def describe(country, rows, words=WORDS, most=3):
 # ---------- Правила проверки по странам ----------
 
 CHECKED = "24.12.2026"  # когда справки ниже сверялись с источниками. Меняете справку - поменяйте дату
+CHECKED_LATER = dict.fromkeys(("RU", "SK", "LV", "HR", "RS", "RO"), "26.12.2026")
 INFO = {
     "TJ": """Таджикистан
 - Агентству, которое отправляет людей на работу за границу, нужна лицензия Министерства труда,
@@ -223,7 +399,8 @@ INFO = {
 - Цель въезда лучше сразу указать «работа». Её указывают до поездки в приложении ruID.
   Если приехали с другой целью, её можно изменить в заявлении на патент.
 - Агентство, которое отправляет работников в другие компании, должно быть
-  в реестре аккредитованных агентств Роструда https://rostrud.gov.ru
+  в реестре Роструда. Напишите мне название, я проверю.
+  Сам реестр здесь https://rostrud.gov.ru/reyestr/akkreditatsiya-chastnykh-agentstv-zanyatosti/
 - Компанию можно найти по названию или ИНН на https://egrul.nalog.ru""",
     "DE": """Германия
 - Посреднику нельзя брать деньги вперёд. Платить можно, только когда трудовой договор
@@ -272,6 +449,26 @@ INFO = {
 - У посредника должна быть лицензия 人力资源服务许可证. Брать с вас залог он не может.
 - Китайскую фирму можно найти на https://www.gsxt.gov.cn. За пределами Китая этот сайт
   открывается не всегда.""",
+    "SK": """Словакия
+- Агентству, которое отправляет работников в другие фирмы, нужно разрешение ведомства ÚPSVaR.
+  Напишите мне название, я проверю.
+- Брать деньги с работника агентство не может, за подбор платит работодатель.""",
+    "LV": """Латвия
+- Агентству нужна лицензия агентства занятости NVA, даже если оно работает бесплатно.
+  Напишите мне название, я проверю.
+- Сам список здесь https://www.nva.gov.lv/lv/darbiekartosanas-pakalpojumi""",
+    "HR": """Хорватия
+- Агентства внесены в список Министерства труда. Напишите мне название, я проверю.
+  Сам список здесь http://apzp.mrms.hr/Home/Agencije
+- Для работы нужно разрешение, dozvola za boravak i rad.""",
+    "RS": """Сербия
+- Агентству, которое отправляет работников в другие фирмы, нужно разрешение Министерства труда.
+  Напишите мне название, я проверю.
+- В том же реестре есть фирмы, которым эту работу запретили. О них я тоже предупрежу.""",
+    "RO": """Румыния
+- Посредники в трудоустройстве внесены в реестр агентства занятости ANOFM.
+  Напишите мне название, я проверю.
+- В этом реестре только посредники. Если фирмы там нет, попросите у неё номер разрешения.""",
 }
 SOURCE = {
     "TJ": "https://mehnat.tj",
@@ -284,9 +481,14 @@ SOURCE = {
     "NO": "https://www.arbeidstilsynet.no/godkjenninger/godkjente-bemanningsforetak/",
     "CZ": "закон 435/2004 о занятости, параграфы 58 и 89",
     "LT": "https://vdi.lrv.lt/lt/laikinasis-idarbinimas/ и закон о положении иностранцев, статья 44",
+    "SK": SK_PAGE,
+    "LV": LV_PAGE,
+    "HR": "https://eures.europa.eu/living-and-working/living-and-working-conditions-europe/living-and-working-conditions-croatia_hr",
+    "RS": RS_PAGE,
+    "RO": RO_PAGE,
     "CN": "закон КНР о въезде и выезде, статьи 43, 62 и 80, и правила для агентств 2023 года, статьи 5 и 27",
 }
-INFO = {c: f"{text}\n\nПроверено {CHECKED}. Источник {SOURCE[c]}" for c, text in INFO.items()}
+INFO = {c: f"{text}\n\nПроверено {CHECKED_LATER.get(c, CHECKED)}. Источник {SOURCE[c]}" for c, text in INFO.items()}
 
 NOTE = """Важно:
 - Реестр подтверждает, что агентство существует, но не то, что объявление от него.
@@ -299,8 +501,8 @@ NOTE = """Важно:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("names", nargs="*", help="название компании или агентства")
-    p.add_argument("--country", help="NO, PL, UK, CZ или LT (по умолчанию все)")
-    p.add_argument("--info", help="правила проверки: TJ, KR, RU, DE, AE, CN, UK, PL, NO, CZ, LT или all")
+    p.add_argument("--country", help="код страны, например RU или PL (по умолчанию все)")
+    p.add_argument("--info", help="правила проверки: код страны, например KR, или all")
     a = p.parse_args()
 
     if a.info:
