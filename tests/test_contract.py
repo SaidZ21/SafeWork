@@ -385,7 +385,7 @@ def whole():
     check("без базы тоже", "Я читаю текст, ссылки и фото" in write(10, pdf=True) and not asked)
     check("о договорах не рассказывает, пока они выключены", "PDF" not in write(10, "/start"))
     os.environ.update(KV_REST_API_URL="https://db.test", KV_REST_API_TOKEN="x")
-    check("рассказывает, когда включены", "отправьте PDF" in write(10, "/start"))
+    check("рассказывает, когда включены", "договор, фото всех страниц или PDF" in write(10, "/start"))
 
     text = write(11, pdf=True)
     check("договор проверен", text.startswith("⚪") and sent[0]["text"] == bot.PDF_WAIT and len(sent) == 2, text)

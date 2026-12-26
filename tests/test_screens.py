@@ -288,6 +288,21 @@ def korea():
     bot.judge = JUDGE
 
 
+def greeting():
+    """Приветствие короткое, а подробности о данных лежат в /privacy."""
+    ready = bot.pdf_ready
+    for lang, words, chat in (("ru", bot, next(_chat)), ("tj", tj, next(_chat))):
+        bot._lang[chat] = lang
+        for on in (True, False):
+            bot.pdf_ready = lambda on=on: on
+            text = say(f"{lang} приветствие, договоры {on}", chat, text="/start")["text"]
+            check(f"{lang} приветствие, договоры {on}", text.startswith("Салом!") and len(text.split("🇹🇯")[0]) < 480 and "/privacy" in text and ("PDF" in text) == on and "{" not in text, (len(text), text))
+            check(f"{lang} кнопка проверки, договоры {on}", ("PDF" in say(f"{lang} кнопка проверки {on}", chat, text=tj.BTN["check"] if lang == "tj" else bot.BTN_CHECK)["text"]) == on)
+        text = say(f"{lang} /privacy", chat, text="/privacy")["text"]
+        check(f"{lang} /privacy", text == words.PRIVACY and "/forget" in text and "7 " in text, text)
+    bot.pdf_ready = ready
+
+
 def countries():
     """Поиск сразу во всех странах, страна в запросе и кнопка, если ничего не нашли."""
     registers()
@@ -628,6 +643,7 @@ def lithuania():
         load.cache_clear()
     files()
     korea()
+    greeting()
     countries()
     registers()
     calls, slow = [], bot.registry.LOAD["LT"]

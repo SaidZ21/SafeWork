@@ -49,7 +49,7 @@ def main():
     os.environ.update(MY_KV_REST_API_URL="https://db.test", MY_KV_REST_API_TOKEN="x")
     bot.telegram = lambda *a, **k: {}
     bot.speaks_tajik = lambda *a: False
-    check("посторонний на /stats видит обычное приветствие", bot.reply_to("/stats", 777001)[0].startswith(bot.START))
+    check("посторонний на /stats видит обычное приветствие", bot.reply_to("/stats", 777001)[0].startswith(bot.start(False)))
     check("владелец на /stats видит отчёт", "Людей: 0" in bot.reply_to("/stats", 1)[0])
     sent.clear()
     bot.reply_to = lambda text, chat_id, question="": (
