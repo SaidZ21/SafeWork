@@ -447,6 +447,11 @@ def hide_personal(text):
                   r"|8[ (-]{1,2}\d{3}[ )-]{1,2}\d{3}[ -]?\d{2}[ -]?\d{2}|0\d{1,2}[ .-]{1,3}\d{3,4}[ .-]{1,3}\d{4})(?!\d)", "[телефон]", text)
 
 
+# корейские слова, которые в объявлениях пишут русскими буквами. Без перевода модель не понимает, что это за работа
+KOREAN = ((r"чонсо", "чонсо - уборка"), (r"[пб]етынг?", "петын - заправка кроватей в мотеле"),
+          (r"[сш]иктан", "сиктан - столовая или ресторан"), (r"кисукса", "кисукса - общежитие"))
+
+
 def build_prompt(ad, codes=False):
     rules = (HERE / "prompt.md").read_text(encoding="utf-8").rstrip()
     rules = rules.removesuffix("Объявления:").rstrip()
@@ -458,6 +463,9 @@ def build_prompt(ad, codes=False):
     letters = re.findall(r"[^\W\d_]", ad)
     if len(re.findall(r"[а-яёӣӯқғҳҷ]", "".join(letters), re.I)) < 0.3 * len(letters):  # для русских и таджикских объявлений запрос прежний
         extra = extra.replace("\n\nТекст между", "\n\nОбъявление не на русском. Признаки и вопросы всё равно напиши по-русски.\n\nТекст между")
+    words = [meaning for word, meaning in KOREAN if re.search(rf"\b{word}\w{{0,2}}\b", ad, re.I)]
+    if words:
+        extra = extra.replace("\n\nТекст между", f"\n\nВ объявлении есть корейские слова русскими буквами: {'; '.join(words)}. Остальное оцени по правилам выше.\n\nТекст между")
     return rules + extra + ad + "\n</объявление>"
 
 

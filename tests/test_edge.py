@@ -391,6 +391,9 @@ def english():
     note = "Объявление не на русском"
     foreign = ("Praca na magazynie, 4500 zł netto, umowa zlecenie", "공장 직원 모집, 월 2500000원", ENGLISH_ADS[0])
     check("чужой язык: просим ответить по-русски", [note in bot.build_prompt(t, codes=c) for t in foreign for c in (True, False)], [True] * 6)
+    korean = "корейские слова русскими буквами"
+    check("корейские слова: объясняем модели", [korean in bot.build_prompt(t, codes=c) for t in ("Инчен, чонсо и петын, 2600", "Нужны в Сиктан, есть кисукса") for c in (True, False)], [True] * 4)
+    check("без корейских слов запрос прежний", [korean in bot.build_prompt(t, codes=True) for t in ("Инженер Петин, склад в Польше", "Beton worker, Poland", "Завод в Корее, 2600")], [False] * 3)
     check("русское и таджикское объявление: запрос прежний", [note in bot.build_prompt(t, codes=True) for t in ("Склад в Польше, 2500 евро, Amazon Logistics", "Ба Полша коргар лозим, маош 2500 евро", "+48 555 010 200 1500 €")], [False] * 3)
 
 
