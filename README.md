@@ -22,7 +22,7 @@
 
 <p align="center"><strong>Как это работает, за 56 секунд</strong><br>Звук в плеере включается вручную</p>
 
-https://github.com/user-attachments/assets/79531e3b-cad6-4cc8-b7b1-b790e72633cd
+https://github.com/user-attachments/assets/4b5a3799-cd0d-45ca-a2d9-9ea32f5edc8e
 
 ## Проблема
 
