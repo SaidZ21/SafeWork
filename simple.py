@@ -272,6 +272,10 @@ CONTRACT = [re.compile(words, re.I) for words in (
 )]
 
 
+def contract_signs(text):
+    return sum(bool(words.search(text)) for words in CONTRACT)
+
+
 def contract(text):
     """Похоже ли на договор, а не на вакансию."""
-    return sum(bool(words.search(text)) for words in CONTRACT) >= 2
+    return contract_signs(text) >= 2

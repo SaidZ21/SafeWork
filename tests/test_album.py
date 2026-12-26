@@ -136,16 +136,12 @@ def cases(where):
     same("подпись и картинка без текста", len(got) == 1 and "🟢" in got[0] and bot.ONLY_CAPTION not in got[0])
     got = deliver(photo(n + 24, 1, "a", None))
     same("следующая проверка снова обычная", len(got) == 1 and "🟢" in got[0])
+    # сама проверка договора по фото - в test_contract.py, здесь она выключена
     texts.update(deal=DEAL, page="5. Работник обязан жить в общежитии.\n6. Подписи сторон", deal_tj=DEAL_TJ)
-    for ready, want in ((True, bot.CONTRACT_PHOTO), (False, bot.CONTRACT_PHOTO_OFF)):
-        real, bot.pdf_ready = bot.pdf_ready, lambda: ready
-        same("договор на фото не оценивается", (deliver(photo(n + 25 + ready, 1, "deal", None)), prompts), ([want], []))
-        bot.pdf_ready = real
-    real, bot.pdf_ready = bot.pdf_ready, lambda: True
-    same("договор на двух фото", (deliver(photo(n + 27, 1, "deal"), photo(n + 27, 2, "page")), prompts), ([bot.CONTRACT_PHOTO + "\n\n" + bot.CONTRACT_ALBUM], []))
-    same("договор на таджикском", (deliver(photo(n + 28, 1, "deal_tj", None)), prompts), ([bot.tj.CONTRACT_PHOTO], []))
+    same("договор на фото не оценивается как вакансия", (deliver(photo(n + 25, 1, "deal", None)), prompts), ([bot.CONTRACT_PHOTO_OFF], []))
+    same("договор на двух фото", (deliver(photo(n + 27, 1, "deal"), photo(n + 27, 2, "page")), prompts), ([bot.CONTRACT_PHOTO_OFF], []))
+    same("договор на таджикском", (deliver(photo(n + 28, 1, "deal_tj", None)), prompts), ([bot.tj.CONTRACT_PHOTO_OFF], []))
     same("договор не запоминается", bot.recall(n + 27), [])
-    bot.pdf_ready = real
     got = deliver(photo(n + 4, 1, "b"), photo(n + 4, 2, "doc"))
     same("паспорт среди фото", len(got) == 1 and "Фото 2 похоже на личный документ" in got[0] and "🔴" in got[0])
     same("ничего не прочиталось", deliver(photo(n + 5, 1, "no"), photo(n + 5, 2, "down")), [bot.PHOTO_ERRORS["bad"]])

@@ -2,6 +2,7 @@
 
 Запуск: python tests/test_contract.py
 """
+import base64
 import io
 import itertools
 import json
@@ -223,6 +224,11 @@ def telegram(method, **p):
 def post(url, payload, headers=None, timeout=90, what="", retry=True):
     text = json.dumps(payload, ensure_ascii=False)
     asked.append((url, text))
+    if bot.READ_PHOTO.split("\n")[0] in text:
+        name = base64.b64decode(payload["messages"][0]["content"][1]["image_url"]["url"].split(",")[1]).decode()
+        if say.get("paid_down") and url.startswith(bot.OPENROUTER):
+            raise bot.BotError("Языковая модель: ошибка 503")
+        return {"usage": {"cost": 0.001}, "choices": [{"message": {"content": PICTURES[name]}}]}
     if "response_format" in payload:
         if "Сравни условия" in text:
             return {"usage": {"cost": 0.002}, "choices": [{"finish_reason": "stop", "message": {"content": say["compare"]}}]}
@@ -254,6 +260,91 @@ def write(chat, text="", pdf=False, number=None, **doc):
     bot._lang.setdefault(chat, "ru")
     bot.handle(message)
     return sent[-1]["text"] if sent else None
+
+
+PICTURES = {
+    "one": "ТРУДОВОЙ ДОГОВОР\nг. Берген\nРаботодатель: Nordic Build AS. Работник: Образцов Далер.\n1. Сварщик, 1800 евро в месяц.",
+    "two": "5. Паспорт работника хранится у работодателя.\n6. Реквизиты и подписи сторон",
+    "tj": "ШАРТНОМАИ МЕҲНАТӢ\nКорфармо: ҶДММ «Намуна». Корманд: Намунаев Далер.\nКорманд ӯҳдадор аст, ки қоидаҳоро риоя кунад.",
+    "vacancy": AD, "passport": "ДОКУМЕНТ", "blur": "ПУСТО"}
+
+
+def snap(chat, *names, text="", number=None, size=1000):
+    """Прислать фото. Как альбом собирается из отдельных сообщений, проверяет test_album.py."""
+    asked.clear()
+    sent.clear()
+    bot._history.clear()
+    bot._lang.setdefault(chat, "ru")
+    bot._found.country = bot._found.verdict = bot._found.ad = bot._found.kept = bot._found.partial = None
+    bot.known(chat)
+    return bot.reply_to_photos([(name, size, "image/jpeg") for name in names], text, chat, number or next(_id))[0]
+
+
+def photos():
+    """Договор, снятый на телефон."""
+    real = bot.download_file
+    bot.download_file = lambda name, limit=0: name.encode()
+    say["pdf"] = answer(risks=[("ПАСПОРТ", "Паспорт работника хранится у работодателя")])
+    text = snap(41, "one", "two")
+    check("договор на двух фото", text.startswith(bot.CONTRACT_PHOTO.format(n=2) + "\n\n🔴") and "(фото 2)" in text and "стр. " not in text, text)
+    check("пишет, что читает", [m["text"] for m in sent] == [bot.PDF_WAIT])
+    check("фото договора видит только платный Gemini", len(asked) == 3 and all(u.startswith(bot.OPENROUTER) and json.dumps(bot.PRIVATE) in t for u, t in asked), [u for u, _ in asked])
+    last = asked[-1][1]
+    check("страницы подписаны и идут по порядку", 0 < last.index("Страница 1") < last.index(base64.b64encode(b"one").decode()) < last.index("Страница 2") < last.index(base64.b64encode(b"two").decode()))
+    bot._found.kept = None
+    kept = bot.known(41) or {}
+    check("договор помнится для вопросов, но не как вакансия", kept.get("contract") and not kept.get("ad"), kept)
+    check("одно фото", snap(41, "one").startswith(bot.CONTRACT_PHOTO.format(n=1)))
+    text = snap(142, *["one"] * 10)
+    check("десять фото", text.startswith(bot.CONTRACT_PHOTO.format(n=10)) and asked[-1][1].count("data:image/jpeg") == 10, text)
+    check("для узнавания хватает пяти", len(asked) == 6, len(asked))
+
+    text = snap(43, "one", "passport", "two")
+    check("паспорт среди страниц не проверяется", bot.CONTRACT_PRIVATE.format(n="2") in text and base64.b64encode(b"passport").decode() not in asked[-1][1] and "Страница 3" in asked[-1][1], text)
+    check("один паспорт", snap(43, "passport") == bot.PHOTO_ERRORS["document"] and len(asked) == 1)
+    check("вакансия среди фото", bot.CONTRACT_ALBUM in snap(143, "vacancy", "one") and bot.CONTRACT_ALBUM not in snap(143, "one", "two"))
+    text = snap(43, "one", "blur")
+    check("плохое фото тоже уходит на проверку", base64.b64encode(b"blur").decode() in asked[-1][1])
+    say["pdf"] = answer(unread=1)
+    text = snap(43, "one", "blur")
+    check("не всё прочитано", "🟡" in text and contract.WORDS["photo"]["unread"].format(1) in text and "⚪" not in text, text)
+
+    say["pdf"] = answer()
+    write(44, AD)
+    say["compare"] = compared(ЗАРПЛАТА=("2600 евро в месяц", "ОТЛИЧАЕТСЯ"))
+    text = snap(44, "one")
+    check("сравнивает с вакансией", contract.WORDS["compare"] in text and "2600" in text, text)
+
+    say["pdf"] = json.dumps({"document": "ВАКАНСИЯ"})
+    text = snap(45, "one")
+    check("если это всё-таки вакансия, она проверяется как вакансия", text.startswith("Прочитал на фото") and "договора" not in text.split("\n")[0], text)
+    say["pdf"] = json.dumps({"document": "ПУСТО"})
+    check("ничего не разобрать", snap(45, "one") == bot.CONTRACT_PHOTO_ERRORS["empty"])
+    say["pdf"] = None
+    check("Gemini не ответил", snap(45, "one") == bot.CONTRACT_PHOTO_ERRORS["bad"])
+    say["pdf"] = answer()
+    snap(46, "one", number=777)
+    check("Telegram прислал второй раз", snap(46, "one", number=777) is None)
+    for _ in range(bot.PDF_PER_PERSON):
+        text = snap(47, "one")
+    check("лимит общий с PDF", text.startswith("Проверил") and write(47, pdf=True) == bot.PDF_ERRORS["person"])
+    limit, bot.MAX_PHOTOS_SIZE = bot.MAX_PHOTOS_SIZE, 5
+    check("слишком тяжёлые", snap(48, "one", "two") == bot.CONTRACT_PHOTO_ERRORS["big"])
+    bot.MAX_PHOTOS_SIZE = limit
+    check("беда важнее договора", "+992 900 800 800" in snap(48, "one", text="У меня забрали паспорт и не выпускают") and not asked)
+
+    say["paid_down"] = True
+    text = snap(49, "vacancy")
+    check("платный не ответил, вакансию читает бесплатный", "🟢" in text and any("googleapis" in u for u, _ in asked), text)
+    say["paid_down"] = False
+    snap(49, "vacancy")
+    check("вакансию на фото первым читает платный", asked[0][0].startswith(bot.OPENROUTER))
+    bot._lang[50] = "tj"
+    say["pdf"] = answer(unread=1, risks=[("ПАСПОРТ", "шиноснома дар назди корфармо мемонад")])
+    text = snap(50, "tj", "passport")
+    check("на таджикском", text.startswith(tj.CONTRACT_PHOTO.format(n=1)) and tj.CONTRACT_PRIVATE.format(n="2") in text and "(сурати 2)" in text and "суратро пурра хонда" in text and sent[0]["text"] == tj.PDF_WAIT, text)
+    say["pdf"] = answer()
+    bot.download_file = real
 
 
 def pages():
@@ -294,7 +385,7 @@ def whole():
     check("без базы тоже", "Я читаю текст, ссылки и фото" in write(10, pdf=True) and not asked)
     check("о договорах не рассказывает, пока они выключены", "PDF" not in write(10, "/start"))
     os.environ.update(KV_REST_API_URL="https://db.test", KV_REST_API_TOKEN="x")
-    check("рассказывает, когда включены", "в PDF" in write(10, "/start"))
+    check("рассказывает, когда включены", "отправьте PDF" in write(10, "/start"))
 
     text = write(11, pdf=True)
     check("договор проверен", text.startswith("⚪") and sent[0]["text"] == bot.PDF_WAIT and len(sent) == 2, text)
@@ -420,6 +511,7 @@ def whole():
     check("таджикские кнопки", "📤 Ба дӯст фиристодан" in str(sent[-1]["reply_markup"]))
     check("/forget на таджикском", write(30, "/forget") == tj.FORGOTTEN)
     say["pdf"] = answer()
+    photos()
 
 
 def main():
