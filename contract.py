@@ -15,6 +15,9 @@ COMPARED = ("РАБОТА", "РАБОТОДАТЕЛЬ", "МЕСТО", "ЗАРП�
 RED = ("ВОЕННЫЙ", "ПАСПОРТ", "ДОЛГ", "ШТРАФ", "ЗАДЕРЖКА", "УХОД", "ПЛАТА", "НЕВОЗВРАТ", "ВЗЫСКАНИЕ", "БЕСПЛАТНО")
 YELLOW = ("ПРОПУСК", "ЗАМЕНА", "ВЫЧЕТЫ", "ГРАФИК", "ИСПЫТАНИЕ")
 PLACES = ("TJ", "KR", "RU", "DE", "AE", "UK", "PL", "NO", "CZ", "LT", "CN", "НЕТ")
+# темы, по которым модель проверяет договор помимо списка выше. На каждую она должна ответить, даже если опасного нет
+TOPICS = ("unpaid", "early_exit", "way_home", "money_out", "company_decides", "bans", "vague", "access", "takes_back")
+MAX_OTHER = 7             # больше на телефоне не прочитать, самые опасные идут первыми
 ANSWERS = {"СОВПАДАЕТ": "same", "ОТЛИЧАЕТСЯ": "differs", "НЕЛЬЗЯ СРАВНИТЬ": "unclear", "НЕТ": "absent"}
 
 
@@ -27,7 +30,9 @@ TEXT, WHOLE = {"type": "string"}, {"type": "integer"}
 FORM = box(document={"type": "string", "enum": list(KINDS)}, unreadable_pages=WHOLE,
            country={"type": "string", "enum": list(PLACES)},
            facts=box(**{key: box(text={**TEXT, "description": "Перевод на русский язык или НЕТ"}, page=WHOLE) for key in KEYS}),
-           risks={"type": "array", "items": box(code={"type": "string", "enum": list(RED + YELLOW)}, page=WHOLE, quote=TEXT)})
+           risks={"type": "array", "items": box(code={"type": "string", "enum": list(RED + YELLOW)}, page=WHOLE, quote=TEXT)},
+           other=box(**{topic: {"type": "array", "items": box(quote=TEXT, page=WHOLE, title=TEXT, harm=TEXT, ask=TEXT,
+                                                              level={"type": "string", "enum": ["ОПАСНО", "УТОЧНИТЬ"]})} for topic in TOPICS}))
 COMPARE_FORM = box(same_job={"type": "string", "enum": ["ДА", "НЕТ"]},
                    terms=box(**{key: box(vacancy=TEXT, answer={"type": "string", "enum": list(ANSWERS)}) for key, name in KEYS.items() if name in COMPARED}))
 
@@ -95,10 +100,31 @@ WORDS = {
     "other": "Последняя вакансия, которую вы присылали, похоже, о другой работе, поэтому сравнивать не стал.",
     "failed": "Сравнить с вакансией сейчас не получилось. Сверьте сами зарплату, часы и жильё.",
     "send_ad": "Пришлите вакансию, по которой вас берут, и я сравню обещания с договором.",
-    "stop": "Не подписывайте, пока эти условия не уберут.",
+    "harm": "Чем грозит.",
+    "stop": "Лучше не подписывайте, пока эти условия не уберут.",
     "never": "Лучше не подписывайте этот договор.",
+    "yours": "Решение за вами.",
     "lawyer": "Я не юрист и могу что-то пропустить. Перед подписью покажите договор юристу или спросите в Министерстве труда, +992 37 250 32-32.",
 }
+
+# о чём попросить фирму. Из этих строк собирается готовое сообщение, оно всегда на русском
+ASKS = {
+    "ПАСПОРТ": "убрать пункт о хранении документов, паспорт останется у меня",
+    "ДОЛГ": "убрать долг, который нужно отрабатывать",
+    "ШТРАФ": "убрать плату за уход с работы",
+    "ЗАДЕРЖКА": "не удерживать часть зарплаты и записать, что при уходе выплатят всё заработанное",
+    "УХОД": "записать, что я могу уйти, если предупрежу заранее, и за сколько дней",
+    "ПЛАТА": "убрать плату за оформление и трудоустройство",
+    "НЕВОЗВРАТ": "записать, что деньги вернут, если работы или визы не будет",
+    "ВЗЫСКАНИЕ": "убрать денежные штрафы за опоздания и ошибки",
+    "БЕСПЛАТНО": "записать, что испытательный срок и обучение оплачивают",
+    "ПРОПУСК": "заполнить все пустые места",
+    "ЗАМЕНА": "записать, что работу, место, часы и зарплату меняют только с моего согласия",
+    "ВЫЧЕТЫ": "записать, сколько и за что вычитают из зарплаты",
+    "ГРАФИК": "записать часы работы, выходные и оплату лишних часов",
+    "ИСПЫТАНИЕ": "записать, сколько длится испытательный срок и какая в это время зарплата",
+}
+LETTER = "Здравствуйте! Прошу до подписания договора\n\n{}\n\nНапишите, пожалуйста, что из этого вы готовы изменить."
 
 
 class Unclear(ValueError):
@@ -137,7 +163,7 @@ def parse(answer, hide=lambda text: text):
     kind = raw.get("document")
     if kind not in KINDS:
         raise Unclear("вид документа")
-    data = {"kind": kind, "country": None, "unread": 0, "facts": {}, "risks": []}
+    data = {"kind": kind, "country": None, "unread": 0, "facts": {}, "risks": [], "other": []}
     if kind not in CONTRACTS:
         return data
     try:
@@ -159,9 +185,39 @@ def parse(answer, hide=lambda text: text):
             if r["code"] not in RED + YELLOW or len(re.findall(r"\w", quote)) < 6:
                 raise Unclear("опасное условие без цитаты")
             data["risks"].append({"code": r["code"], "page": int(r["page"]), "quote": quote})
+        data["other"] = others(raw["other"], data["risks"], hide)
     except (KeyError, TypeError, ValueError) as e:
         raise e if isinstance(e, Unclear) else Unclear("не все условия") from None
     return data
+
+
+# такого в пояснении к опасному месту быть не может: это или чужая команда из файла, или реклама
+STRANGE = re.compile(r"https?:|www\.|t\.me|@|\+?\d[\d ()-]{8,}\d|безопас\w* договор|договор\w* безопас|можно подпис|смело|подпишите", re.I)
+
+
+def same_place(a, b):
+    """Одна ли это строка договора: модель могла процитировать её дважды, целиком и частью."""
+    a, b = (re.sub(r"\W+", "", text).lower()[:60] for text in (a, b))
+    return a in b or b in a
+
+
+def others(raw, risks, hide):
+    """Опасные места вне списка слов, самые опасные первыми. Пропущенная тема - это сбой, а место без цитаты не показываем."""
+    out = []
+    for topic in TOPICS:
+        if not isinstance(raw[topic], list):
+            raise Unclear("тема не списком")
+        for r in raw[topic]:
+            if r["level"] not in ("ОПАСНО", "УТОЧНИТЬ"):
+                raise Unclear("не тот уровень")
+            quote, title, harm, ask = (short(hide(r[key].strip(" «»\"“”„." if key == "quote" else " .")), limit) for key, limit in (("quote", 160), ("title", 110), ("harm", 220), ("ask", 200)))
+            quote = re.sub(r"^\d+(\.\d+)*[.)]\s+", "", quote)
+            if len(re.findall(r"\w", quote)) < 6 or not all(re.search("[а-яё]{3}", text, re.I) for text in (title, harm, ask)) or STRANGE.search(" ".join((title, harm, ask))):
+                continue
+            if any(same_place(quote, x["quote"]) for x in (*(r for r in risks if r["code"] != "ПРОПУСК"), *out)):
+                continue
+            out.append({"red": r["level"] == "ОПАСНО", "page": int(r["page"]), "quote": quote, "title": title, "harm": harm, "ask": ask})
+    return sorted(out, key=lambda x: not x["red"])[:MAX_OTHER]
 
 
 def short(text, limit):
@@ -321,11 +377,11 @@ def compare_text(found, words):
 
 def level(data, found=(), failed=False):
     codes = {r["code"] for r in data["risks"]}
-    if codes & set(RED):
+    if codes & set(RED) or any(x["red"] for x in data["other"]):
         return "red"
     gaps = data["kind"] == "ТРУДОВОЙ" and any(not data["facts"][f] for f in NEEDED)
     differs = any(how != "same" for *_, how in found or ())
-    return "yellow" if codes or gaps or differs or failed or data["unread"] or data["kind"] != "ТРУДОВОЙ" else "none"
+    return "yellow" if codes or data["other"] or gaps or differs or failed or data["unread"] or data["kind"] != "ТРУДОВОЙ" else "none"
 
 
 def capital(text):
@@ -345,23 +401,28 @@ def report(data, words=WORDS, found=(), compared=None):
         told.add(note)
         return f"{line}. {note}" if where else f"{line} {note}"
 
+    def other(x):
+        where = f" ({words['page'].format(x['page'])})" if x["page"] else ""
+        return f"- {x['title']}. «{x['quote']}»{where}\n{words['harm']} {x['harm']}{'' if x['harm'].endswith('…') else '.'}"
+
     first = {}
     for r in data["risks"]:  # одно и то же условие могли повторить в договоре несколько раз
         first.setdefault(r["code"], r)
     grade = level(data, found, compared is False)
     blocks = [words[grade]]
-    red = [risk(first[c]) for c in RED if c in first]
+    red = [risk(first[c]) for c in RED if c in first] + [other(x) for x in data["other"] if x["red"]]
+    gap = "\n\n" if data["other"] else "\n"  # длинные пояснения сплошным текстом с телефона не прочитать
     if red:
-        blocks.append(words["risks"] + "\n" + "\n".join(red))
+        blocks.append(words["risks"] + "\n" + gap.join(red))
     ask = ["- " + words["kinds"][data["kind"]]] if data["kind"] in words["kinds"] else []
-    ask += [risk(first[c]) for c in YELLOW if c in first]
+    ask += [risk(first[c]) for c in YELLOW if c in first] + [other(x) for x in data["other"] if not x["red"]]
     missing = [words["names"][f].lower() for f in NEEDED if not data["facts"][f]] if data["kind"] != "ПОСРЕДНИК" else []
     if missing:
         ask.append("- " + words["missing"].format(", ".join(missing)))
     if data["unread"]:
         ask.append("- " + words["unread"].format(data["unread"]))
     if ask:
-        blocks.append(words["ask"] + "\n" + "\n".join(ask))
+        blocks.append(words["ask"] + "\n" + gap.join(ask))
     if compared is False:
         blocks.append(words["failed"])
     elif compared and compare_text(found, words):
@@ -371,14 +432,30 @@ def report(data, words=WORDS, found=(), compared=None):
     if facts:
         blocks.append(words["facts"] + "\n" + "\n".join(facts))
     stop = words["never" if "ВОЕННЫЙ" in first else "stop"] + " " if red else ""
+    if red or ask:
+        stop += words["yours"] + " "
     blocks.append(words["advice"] + "\n" + stop + words["lawyer"])
     if compared is None:
         blocks.append(words["send_ad"])
     return "\n\n".join(blocks)
 
 
+def letter(data):
+    """Готовое сообщение фирме: что изменить в договоре. None, если просить не о чем или подписывать такой договор совсем не стоит."""
+    codes = {r["code"] for r in data["risks"]}
+    if "ВОЕННЫЙ" in codes:
+        return None
+    asks = [ASKS[c] for c in RED if c in codes] + [x["ask"] for x in data["other"]] + [ASKS[c] for c in YELLOW if c in codes]
+    gaps = [WORDS["names"][f].lower() for f in NEEDED if not data["facts"][f]] if data["kind"] != "ПОСРЕДНИК" else []
+    if gaps:
+        asks.append(f"вписать в договор то, чего там нет ({', '.join(gaps)})")
+    lines = [f"{n}. {text[:1].upper() + text[1:]}" for n, text in enumerate(asks, 1)]
+    return LETTER.format("\n".join(lines)) if lines else None
+
+
 def notes(data):
     """Условия договора для разговора: по ним модель отвечает на вопросы."""
     lines = [f"{name}: {fact['text']}" for name, fact in data["facts"].items() if fact]
     lines += [f"ОПАСНО: {WORDS['codes'][r['code']]} Цитата: «{r['quote']}»" for r in data["risks"]]
+    lines += [f"{'ОПАСНО' if x['red'] else 'УТОЧНИТЬ'}: {x['title']}. {x['harm']} Цитата: «{x['quote']}»" for x in data.get("other", ())]
     return TAGS.sub("", "\n".join(lines))

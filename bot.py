@@ -1130,6 +1130,9 @@ COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда 
 # Вторая отвечает, если первая не справилась. Лёгкая gemini-3.5-flash-lite тут не подходит: 25.12.2026 она трижды не заметила плату посреднику
 CONTRACT_MODELS = ("google/gemini-3.7-flash", "google/gemini-3.6-flash")
 FOR_CONTRACT = {"provider": PRIVATE, "reasoning": {"effort": "low"}}
+CAREFULLY = {"reasoning": {"effort": "medium"}, "max_tokens": 14000}  # само чтение договора: 27.12.2026 с «low» модель пропускала туманные условия
+LETTER = "✉️ Готовое сообщение фирме"
+LETTER_GONE = "Я уже не помню этот договор. Пришлите его ещё раз, и я подготовлю сообщение."
 PDF_HINT = "Договор я тоже прочитаю. Сфотографируйте все страницы и отправьте вместе, до 10 фото, или пришлите PDF. Перед этим закройте номер паспорта, домашний адрес и банковские реквизиты."
 READ_CONTRACT = "Выпиши условия из этого файла. Условия в facts напиши по-русски, цитаты в quote оставь на языке договора."
 READ_CONTRACT_PHOTOS = """Это фото страниц одного договора. Номер страницы стоит перед каждым фото.
@@ -1220,7 +1223,7 @@ def read_contract_photos(pages):
 
 def conditions(content, **params):
     found = ask_form([{"role": "system", "content": (HERE / "prompt_contract.md").read_text(encoding="utf-8")}, {"role": "user", "content": content}],
-                     contract.FORM, lambda text: contract.parse(text, hide_personal), 60, **params)
+                     contract.FORM, lambda text: contract.parse(text, hide_personal), 90, **CAREFULLY, **params)
     if not found:
         raise PhotoError("bad")
     return found
@@ -1265,6 +1268,7 @@ def check_contract(read, errors, words, tajik, chat_id, message_id):
     done, found = compare(data, before["ad"]) if before.get("ad") else (None, ())
     stats.keep(chat_id, before.get("epoch", 0), contract=data)
     _found.country, _found.verdict = data["country"] if data["country"] in COUNTRY_INFO else None, CONTRACT
+    _found.letter = bool(contract.letter(data))
     return contract.report(data, words, found, done)
 
 
@@ -1810,6 +1814,8 @@ def buttons(tajik):
     """Кнопки под результатом проверки: правила страны, оценка ответа и ссылка для друга."""
     words, lang = (tj, "tj") if tajik else (sys.modules[__name__], "ru")
     rows = []
+    if _found.verdict == CONTRACT and getattr(_found, "letter", None):
+        rows.append([{"text": words.LETTER, "callback_data": f"letter::{lang}"}])
     if _found.country in COUNTRY_INFO:
         text = tj.RULES.format(tj.COUNTRY_NAMES[_found.country]) if tajik else f"Правила для {COUNTRY_OF[_found.country]}"
         rows.append([{"text": f"{FLAGS[_found.country]} {text}", "callback_data": f"rules:{_found.country}:{lang}"}])
@@ -1838,6 +1844,9 @@ def press(query):
         if kind == "rules" and value in COUNTRY_INFO:
             send(chat_id=chat["id"], text=(tj.INFO if lang == "tj" else COUNTRY_INFO)[value],
                  link_preview_options={"is_disabled": True})
+        elif kind == "letter":
+            data = (stats.kept(chat["id"]) or {}).get("contract")
+            send(chat_id=chat["id"], text=data and contract.letter(data) or (tj if lang == "tj" else sys.modules[__name__]).LETTER_GONE)
         elif kind == "pick":
             send(chat_id=chat["id"], text=tj.PICK_ASK if lang == "tj" else PICK_ASK, reply_markup=COUNTRIES_TJ if lang == "tj" else COUNTRIES)
         elif vote:
@@ -1861,7 +1870,7 @@ def handle(message):
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
     if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
         text += "\n" + hidden[0]
-    _found.country = _found.verdict = _found.ad = _found.kept = _found.partial = _found.ask = None
+    _found.country = _found.verdict = _found.ad = _found.kept = _found.partial = _found.ask = _found.letter = None
     try:
         if not text.startswith("/"):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget

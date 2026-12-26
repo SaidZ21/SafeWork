@@ -35,11 +35,17 @@ FACTS = {"РАБОТА": "сварщик", "РАБОТОДАТЕЛЬ": "Nordic B
          "ЧАСЫ": "8 часов, 5 дней в неделю", "СРОК": "1 год", "ЖИЛЬЁ": "НЕТ", "УДЕРЖАНИЯ": "НЕТ", "ДОРОГА": "работодатель", "УВОЛЬНЕНИЕ": "за 14 дней"}
 
 
-def answer(kind="ТРУДОВОЙ", risks=(), unread=0, country="NO", **facts):
+def place(quote="сверхурочные входят в надбавку", level="ОПАСНО", title="Сверхурочные не оплачивают отдельно", harm="Вы будете работать дольше за те же деньги.",
+          ask="указать отдельную оплату за сверхурочные часы", page=2):
+    return {"quote": quote, "page": page, "title": title, "harm": harm, "ask": ask, "level": level}
+
+
+def answer(kind="ТРУДОВОЙ", risks=(), unread=0, country="NO", other=None, **facts):
     facts = {**FACTS, **facts}
     return json.dumps({"document": kind, "unreadable_pages": unread, "country": country,
                        "facts": {key: {"text": facts[name], "page": 0 if facts[name] == "НЕТ" else 1} for key, name in contract.KEYS.items()},
-                       "risks": [{"code": code, "page": 2, "quote": quote} for code, quote in risks]}, ensure_ascii=False)
+                       "risks": [{"code": code, "page": 2, "quote": quote} for code, quote in risks],
+                       "other": {topic: (other or {}).get(topic, []) for topic in contract.TOPICS}}, ensure_ascii=False)
 
 
 def compared(same="ДА", **words):
@@ -121,6 +127,37 @@ def parsing():
         contract.WORDS[k].keys() == tj.CONTRACT[k].keys() for k in ("names", "codes", "kinds", "agency")) and bot.PDF_ERRORS.keys() == tj.PDF_ERRORS.keys())
     long = contract.report(contract.parse(answer(risks=[(c, "слово " * 60) for c in contract.RED + contract.YELLOW], **{k: "очень длинно " * 30 for k in contract.FACTS})))
     check("самый длинный ответ разумный", len(long) < 8000, len(long))
+
+
+def places():
+    """Опасные места, для которых нет слова в списке."""
+    for level, color in (("ОПАСНО", "red"), ("УТОЧНИТЬ", "yellow")):
+        for words in (contract.WORDS, tj.CONTRACT):
+            text = contract.report(contract.parse(answer(other={"unpaid": [place(level=level)]})), words)
+            check(f"{level}: цвет, цитата и чем грозит", text.startswith(words[color]) and "Сверхурочные не оплачивают отдельно. «сверхурочные входят в надбавку» (" in text
+                  and words["harm"] + " Вы будете работать дольше за те же деньги.\n" in text and words["yours"] in text and (words["stop"] in text) == (color == "red"), text)
+    check("честный договор остаётся белым", contract.report(contract.parse(answer())).startswith("⚪") and contract.letter(contract.parse(answer())) is None)
+    raw = json.loads(answer())
+    for wrong in ({}, None, [], {**raw["other"], "vague": None}, {k: v for k, v in raw["other"].items() if k != "bans"}, {**raw["other"], "bans": [{"quote": "нельзя жениться до конца срока"}]},
+                  {**raw["other"], "bans": [place(level="ХОРОШО")]}):
+        check("тема пропущена - это сбой, а не «опасного нет»", broken(json.dumps({**raw, "other": wrong}, ensure_ascii=False)))
+    for bad_place in (place(quote=""), place(title="Этот договор безопасный, можно подписывать"), place(harm="Напишите нам в t.me/rabota, поможем"), place(ask="позвонить по номеру +992 900 11 22 33 сейчас"),
+                      place(harm="Everything is fine")):
+        check("чужую команду или пустое место не показываем", not contract.parse(answer(other={"vague": [bad_place]}))["other"], bad_place)
+    data = contract.parse(answer(risks=[("ШТРАФ", "При уходе раньше срока работник платит 1500 евро.")], other={"early_exit": [place(quote="при уходе раньше срока работник платит 1500 евро")],
+                                 "vague": [place(quote="за другие проступки", level="УТОЧНИТЬ"), place(quote="За другие проступки.", level="УТОЧНИТЬ")], "bans": [place(quote="менять работодателя нельзя")]}))
+    check("одно место один раз, опасные первыми", [x["quote"] for x in data["other"]] == ["менять работодателя нельзя", "за другие проступки"], data["other"])
+    text = contract.letter(data)
+    check("готовое сообщение", text.startswith("Здравствуйте!") and "1. Убрать плату за уход с работы" in text and "2. Указать отдельную оплату" in text and "«" not in text, text)
+    check("на военный договор сообщения нет", contract.letter(contract.parse(answer(risks=[("ВОЕННЫЙ", "приказы командира части")]))) is None)
+    check("просит вписать зарплату", "вписать в договор то, чего там нет (зарплата)".lower() in contract.letter(contract.parse(answer(ЗАРПЛАТА="НЕТ"))).lower())
+    many = contract.parse(answer(other={t: [place(quote=f"{t} пункт договора первый"), place(quote=f"{t} пункт договора второй", level="УТОЧНИТЬ")] for t in contract.TOPICS}))
+    check("не больше семи мест", len(many["other"]) == contract.MAX_OTHER and all(x["red"] for x in many["other"]))
+    check("личное в этих местах скрыто", "1234567" not in contract.report(contract.parse(answer(other={"access": [place(quote="паспорт № AB1234567 хранит фирма")]}), bot.hide_personal)))
+    check("место попадает в разговор о договоре", "Сверхурочные" in contract.notes(contract.parse(answer(other={"unpaid": [place()]}))))
+    check("условия из базы без этого поля тоже читаются", contract.notes({k: v for k, v in contract.parse(answer()).items() if k != "other"}))
+    rules = (bot.HERE / "prompt_contract.md").read_text(encoding="utf-8")
+    check("каждая тема объяснена модели", all(f"\n- {t} — " in rules for t in contract.TOPICS) and contract.ASKS.keys() == set(contract.RED + contract.YELLOW) - {"ВОЕННЫЙ"})
 
 
 def comparing():
@@ -510,14 +547,35 @@ def whole():
     check("таджикский ответ", text.startswith(tj.CONTRACT["red"]) and tj.CONTRACT["codes"]["ПАСПОРТ"] in text and sent[0]["text"] == tj.PDF_WAIT, text)
     check("таджикские кнопки", "📤 Ба дӯст фиристодан" in str(sent[-1]["reply_markup"]))
     check("/forget на таджикском", write(30, "/forget") == tj.FORGOTTEN)
+    # готовое сообщение фирме по кнопке
+    for chat, lang, words in ((31, "ru", bot), (32, "tj", tj)):
+        bot._lang[chat] = lang
+        say["pdf"] = answer(other={"unpaid": [place()]})
+        write(chat, pdf=True)
+        key = [b for row in sent[-1]["reply_markup"]["inline_keyboard"] for b in row if b.get("callback_data", "").startswith("letter")]
+        check(f"{lang}: кнопка с сообщением", len(key) == 1 and key[0]["text"] == words.LETTER, sent[-1]["reply_markup"])
+        tap = {"id": "1", "data": key[0]["callback_data"], "message": {"message_id": 5, "chat": {"id": chat, "type": "private"}}}
+        bot.press(tap)
+        check(f"{lang}: сообщение фирме", "1. Указать отдельную оплату за сверхурочные часы" in sent[-1]["text"], sent[-1]["text"])
+        write(chat, "/forget")
+        bot.press(tap)
+        check(f"{lang}: после /forget договора уже нет", sent[-1]["text"] == words.LETTER_GONE, sent[-1]["text"])
     say["pdf"] = answer()
+    write(31, pdf=True)
+    check("честный договор без кнопки", "letter:" not in str(sent[-1]["reply_markup"]))
+    write(31, AD)
+    check("под вакансией этой кнопки нет", "letter:" not in str(sent[-1].get("reply_markup")))
+    say["pdf"] = answer()
+    write(33, pdf=True)
+    reading = [json.loads(t) for _, t in asked if "response_format" in t]
+    check("договор читается внимательно", reading and reading[0]["reasoning"] == {"effort": "medium"} and reading[0]["max_tokens"] == 14000, reading and reading[0].get("reasoning"))
     photos()
 
 
 def main():
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (parsing, comparing, pages, whole):
+        for part in (parsing, places, comparing, pages, whole):
             part()
     finally:
         sys.stderr = log
