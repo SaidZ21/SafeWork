@@ -84,21 +84,21 @@ python bot.py
 | Файл | Что это |
 | --- | --- |
 | [`prompt.md`](../prompt.md) | Промпт, версия 5: три вердикта — Подозрительно, Проверить, Нормально |
-| [`prompt_v1.md`](../prompt_v1.md), [`prompt_v2.md`](../prompt_v2.md), [`prompt_v3.md`](../prompt_v3.md), [`prompt_v4.md`](../prompt_v4.md) | Предыдущие версии промпта |
+| [`results/prompt_v1.md`](../results/prompt_v1.md), [`results/prompt_v2.md`](../results/prompt_v2.md), [`results/prompt_v3.md`](../results/prompt_v3.md), [`results/prompt_v4.md`](../results/prompt_v4.md) | Предыдущие версии промпта |
 | [`results/`](../results/) | Результаты: версии промпта, бот на новых объявлениях, согласие разметок, проверка по реестрам |
 | [`data/vacancies.csv`](../data/vacancies.csv) | 35 настоящих объявлений: номер, ссылка, название, компания, страна, зарплата |
 | [`data/labels.csv`](../data/labels.csv) | Эталонная разметка: «Подозрительно / Нормально» и главный признак |
 | [`data/human_labels.csv`](../data/human_labels.csv) | Независимая разметка тех же объявлений |
-| [`evaluate.py`](../evaluate.py) | Сравнивает ответы модели с эталоном и считает точность |
-| [`evaluate_links.py`](../evaluate_links.py) | Прогоняет модель бота по новым объявлениям, читая их по ссылкам |
+| [`results/evaluate.py`](../results/evaluate.py) | Сравнивает ответы модели с эталоном и считает точность |
+| [`results/evaluate_links.py`](../results/evaluate_links.py) | Прогоняет модель бота по новым объявлениям, читая их по ссылкам |
 | [`data/labels_new.csv`](../data/labels_new.csv), [`data/bot_answers_new.txt`](../data/bot_answers_new.txt), [`data/bot_answers_new_v5.txt`](../data/bot_answers_new_v5.txt) | 48 новых объявлений из Telegram: разметка, ответы версии 4 и версии 5 |
 | [`data/labels_v5.csv`](../data/labels_v5.csv), [`results/v5.txt`](../results/v5.txt) | 87 объявлений для версии 5: разметка и ответы |
 | [`data/human_labels_new.csv`](../data/human_labels_new.csv) | Независимая анонимная оценка 48 новых объявлений |
-| [`agreement.py`](../agreement.py) | Считает согласие независимой разметки с эталоном и между разметчиками |
+| [`results/agreement.py`](../results/agreement.py) | Считает согласие независимой разметки с эталоном и между разметчиками |
 | [`check_registry.py`](../check_registry.py) | Ищет агентство или работодателя в официальных реестрах стран |
 | [`bot.py`](../bot.py), [`.env.example`](../.env.example) | Telegram-бот: объявление → вердикт, вопросы работодателю, поиск в реестре |
 | [`contract.py`](../contract.py), [`prompt_contract.md`](../prompt_contract.md) | Проверка договора и сравнение с вакансией |
-| [`evaluate_contracts.py`](../evaluate_contracts.py), [`data/contracts/`](../data/contracts/) | Проверка на придуманных договорах: образцы, правильные ответы и результаты |
+| [`results/evaluate_contracts.py`](../results/evaluate_contracts.py), [`data/contracts/`](../data/contracts/) | Проверка на придуманных договорах: образцы, правильные ответы и результаты |
 | [`simple.py`](../simple.py) | Узнаёт по словам беду и условия, про которые стоит спросить, без модели |
 | [`links.py`](../links.py) | Безопасно открывает ссылку и достаёт текст вакансии |
 | [`stats.py`](../stats.py), [`tests/test_stats.py`](../tests/test_stats.py) | Анонимный счётчик посетителей, память разговора и тест |

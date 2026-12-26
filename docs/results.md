@@ -110,7 +110,7 @@
 [Оценки](../data/human_labels_new.csv) · [Расхождения](../results/agreement_new.txt). Разметка после сравнения не менялась.
 
 ```bash
-python agreement.py --new data/human_labels_new.csv
+python results/agreement.py --new data/human_labels_new.csv
 ```
 
 </details>
@@ -276,7 +276,7 @@ python agreement.py --new data/human_labels_new.csv
 Оговорки: размечал один человек, я сам; часть спорных объявлений (№ 2, 26, 28, 30, 31 и другие) раньше обсуждалась, поэтому разметка не полностью слепая. Эталон после сравнения не менялся.
 
 ```bash
-python agreement.py data/human_labels.csv
+python results/agreement.py data/human_labels.csv
 ```
 
 </details>
@@ -287,14 +287,14 @@ python agreement.py data/human_labels.csv
 ### Сохранённые ответы бота
 
 ```bash
-python evaluate.py data/labels_new.csv data/bot_answers_new_v5.txt
+python results/evaluate.py data/labels_new.csv data/bot_answers_new_v5.txt
 ```
 
 Для нового прогона с ключами модели сохраните ответы в отдельный файл.
 
 ```bash
-python evaluate_links.py data/labels_new.csv data/my_answers.txt
-python evaluate.py data/labels_new.csv data/my_answers.txt
+python results/evaluate_links.py data/labels_new.csv data/my_answers.txt
+python results/evaluate.py data/labels_new.csv data/my_answers.txt
 ```
 
 ### Проверка промпта вручную
@@ -304,7 +304,7 @@ python evaluate.py data/labels_new.csv data/my_answers.txt
 3. Запустить:
 
 ```bash
-python evaluate.py data/labels.csv data/model_answers_v4.txt
+python results/evaluate.py data/labels.csv data/model_answers_v4.txt
 ```
 
 Скрипт печатает, сколько ответов совпало с эталоном, сколько подозрительных объявлений поймано, сколько нормальных обвинено зря или отправлено на проверку, и список расхождений.

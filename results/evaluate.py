@@ -1,7 +1,7 @@
 """Сравнивает ответы модели с эталонной разметкой и считает точность.
 
 Запуск:
-    python evaluate.py data/labels.csv data/model_answers.txt
+    python results/evaluate.py data/labels.csv data/model_answers.txt
 
 labels.csv — эталонная разметка (сделана с помощью ИИ-ассистента, см. README): колонки «№» и «Ваша оценка».
 model_answers.txt — ответ модели, по строке на объявление:

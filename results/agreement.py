@@ -4,9 +4,9 @@
 и сохраняет её как .xlsx или .csv. Колонки: «Ссылка», «Оценка», «Почему (главный признак)».
 
 Запуск:
-    python agreement.py razmetka_1.xlsx                  # человек против эталона
-    python agreement.py razmetka_1.xlsx razmetka_2.xlsx  # ещё и два человека между собой
-    python agreement.py --new data/human_labels_new.csv   # 48 новых объявлений из Telegram
+    python results/agreement.py razmetka_1.xlsx                  # человек против эталона
+    python results/agreement.py razmetka_1.xlsx razmetka_2.xlsx  # ещё и два человека между собой
+    python results/agreement.py --new data/human_labels_new.csv   # 48 новых объявлений из Telegram
 
 Каппа Коэна — согласие с поправкой на случайные совпадения:
 выше 0,8 — очень хорошее, 0,6–0,8 — хорошее, ниже 0,6 — правила стоит уточнить.

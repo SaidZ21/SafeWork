@@ -1,15 +1,17 @@
 """Проверяет бота на новых объявлениях: читает каждое по ссылке и спрашивает ту же модель, что отвечает в боте.
 
 Запуск (нужен GEMINI_API_KEY в окружении или в .env):
-    python evaluate_links.py data/labels_new.csv data/bot_answers_new.txt
-    python evaluate.py data/labels_new.csv data/bot_answers_new.txt
+    python results/evaluate_links.py data/labels_new.csv data/bot_answers_new.txt
+    python results/evaluate.py data/labels_new.csv data/bot_answers_new.txt
 
 Тексты объявлений не сохраняются: в файл попадают только номер, вердикт и причины.
 """
 import csv
 import sys
 import time
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot
 import links
 
