@@ -12,10 +12,11 @@
   HR  Хорватия        - агентства из списка Министерства труда
   RS  Сербия          - агентства временного трудоустройства из реестра Министерства труда
   RO  Румыния         - посредники из реестра ANOFM
+  KR  Корея           - платные агентства занятости из списка Министерства труда
 
 Подсказки, как проверить вручную (у этих стран нет открытого реестра для скрипта
 или проверка устроена иначе):
-  TJ Таджикистан, KR Корея, DE Германия, AE ОАЭ, CN Китай
+  TJ Таджикистан, DE Германия, AE ОАЭ, CN Китай
 
 Примеры:
   python check_registry.py "Olden Job"                # все автоматические реестры
@@ -50,6 +51,7 @@ LEGAL_FORMS = [
     "SPOL S R O", "S R O", "SRO", "A S", "UZDAROJI AKCINE BENDROVE", "MAZOJI BENDRIJA", "UAB", "MB", "VSI",
     "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ", "АКЦИОНЕРНОЕ ОБЩЕСТВО", "ЧАСТНОЕ АГЕНТСТВО ЗАНЯТОСТИ", "ЧАЗ", "ПАО", "ЗАО", "АО",
     "SABIEDRĪBA AR IEROBEŽOTU ATBILDĪBU", "SIA", "ZA PRIVREMENO ZAPOŠLJAVANJE", "J D O O", "D O O", "DOO", "S R L", "SRL", "S C",
+    "주식회사", "유한회사", "주",
 ]
 PLAIN = {c: unicodedata.normalize("NFKD", chr(c))[0] for c in range(0xC0, 0x250) if unicodedata.decomposition(chr(c))}
 PLAIN.update(str.maketrans({"Ł": "L", "ł": "l", "Ø": "O", "ø": "o", "Đ": "D", "đ": "d", "Æ": "AE", "æ": "ae", "ß": "ss", "Ё": "Е", "ё": "е"}))
@@ -318,13 +320,80 @@ def load_romania():
     return day_in(link), full(rows, 200)
 
 
+KR_PAGE = "https://www.data.go.kr/data/15068777/fileData.do"
+KR_SITE = "https://www.data.go.kr"
+
+
+@functools.lru_cache(None)
+def load_korea():
+    """Платные агентства занятости, которые зарегистрированы в Корее. В списке только название и место, обновляется он раз в год.
+    Одинаковых названий много, поэтому все места одного названия собраны в одну строку."""
+    number = re.search(r"fn_fileDataDown\('15068777', '([^']+)'", get(KR_PAGE).decode("utf-8", "replace")).group(1)
+    info = json.loads(get(f"{KR_SITE}/tcs/dss/selectFileDataDownload.do?publicDataPk=15068777&publicDataDetailPk={number}"))
+    text = get(f"{KR_SITE}/cmm/cmm/fileDownload.do?atchFileId={info['atchFileId']}&fileDetailSn={info.get('fileDetailSn') or 1}").decode("cp949", "replace")
+    day = re.search(r"_(20\d\d)(\d\d)(\d\d)", json.dumps(info, ensure_ascii=False))
+    names = {}
+    for x in list(csv.reader(io.StringIO(text)))[1:]:
+        if len(x) > 2 and x[2].strip():
+            name = " ".join(re.sub(r"\(주\)|㈜|주식회사|유한회사", " ", x[2]).split())  # это корейское «ООО»
+            names.setdefault(name or x[2].strip(), []).append(korean_city(x[1]))
+    if len(names) < 5000:  # сейчас в списке почти 13 тысяч названий
+        raise OSError("список пришёл не целиком")
+    rows = [[name, korean_letters(name).capitalize() if HANGUL.search(name) else "", ", ".join(list(dict.fromkeys(cities))[:3]), "korea", len(cities)] for name, cities in names.items()]
+    return "-".join(day.groups()) if day else time.strftime("%Y-%m-%d"), rows
+
+
+HANGUL = re.compile("[가-힣]")
+FIRST = "к к н т т р м п п с с  ч ч чх кх тх пх х".split(" ")  # с чего начинается слог
+MIDDLE = "а э я е о е ё е о ва вэ ве ё у во ве ви ю ы ый и".split()
+LAST = ["", *"к к к н н н т ль к м ль ль ль ль ль м п п т т н т т к т п т".split()]
+VOICED = {0: "г", 3: "д", 7: "б", 12: "дж"}  # между гласными эти звуки звонкие
+
+
+def korean_letters(text):
+    """«하나인력» -> «хана инрёк»: примерно так корейские названия пишут по-русски."""
+    out, end = "", ""
+    for c in text.replace("서울", "сеул").replace("인력", " инрёк"):
+        code = ord(c) - 0xAC00
+        if not 0 <= code < 11172:
+            out, end = out + c, ""
+            continue
+        start, last = code // 588, LAST[code % 28]
+        first = VOICED[start] if start in VOICED and end and end not in "ктп" else FIRST[start]
+        if end == "ль" and first in ("", "р"):
+            out, first = (out[:-2], "р") if not first else (out[:-1], "л")
+        out += first + MIDDLE[code % 588 // 28] + last
+        end = last or "а"
+    return " ".join(out.split())
+
+
+def korean_city(place):
+    """«경기도 안산시 상록구» -> «Ансан», «서울특별시 금천구» -> «Сеул»."""
+    words = place.split() or [""]
+    word = words[0] if len(words) == 1 or re.search("(?:특별|광역|자치)시$", words[0]) else words[1]
+    return korean_letters(re.sub("(?:특별자치시|통합특별시|특별시|광역시|시|군|구)$", "", word) or word).capitalize()
+
+
+SOUNDS = [x.split(":") for x in ("yeo:о eo:о eu:у ae:е ya:а yo:о yu:у ye:е oo:у ee:и ch:ч kh:к ph:п th:т sh:с ng:н дж:ч чх:ч кх:к пх:п тх:т "
+                                 "a:а b:п c:к d:т e:е f:п g:к h:х i:и j:ч k:к l:р m:м n:н o:о p:п r:р s:с t:т u:у v: w: y:и z:с "
+                                 "г:к д:т б:п ж:ч з:с ш:с щ:с ц:с л:р ё:о ю:у я:а э:е ы:у й: в: ь: ъ:").split()]
+
+
+def by_ear(text):
+    """Название на слух: «Хана инрёк», «Hana Inryeok» и «하나인력» дают одно и то же."""
+    text = re.sub("ин[рл]ек", "инрёк", korean_letters(text).lower().replace("seoul", "сеул"))
+    for a, b in SOUNDS:
+        text = text.replace(a, b)
+    return re.sub(r"(.)\1+", r"\1", re.sub("[^а-я]", "", text))
+
+
 # Страницы, где человек может поискать сам, если реестр не ответил боту
 PAGE = {"NO": "https://www.arbeidstilsynet.no/bemanningsvirksomhet/", "PL": "https://stor.praca.gov.pl/portal/#/kraz",
         "UK": "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers",
         "CZ": "https://mpsv.gov.cz/hledani-agentur-prace", "LT": LT_PAGE,
-        "RU": "https://rostrud.gov.ru/reyestr/akkreditatsiya-chastnykh-agentstv-zanyatosti/", "SK": SK_PAGE, "LV": LV_PAGE, "HR": HR_PAGE, "RS": RS_PAGE, "RO": RO_PAGE}
+        "RU": "https://rostrud.gov.ru/reyestr/akkreditatsiya-chastnykh-agentstv-zanyatosti/", "SK": SK_PAGE, "LV": LV_PAGE, "HR": HR_PAGE, "RS": RS_PAGE, "RO": RO_PAGE, "KR": KR_PAGE}
 LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk, "CZ": load_czechia, "LT": load_lithuania,
-        "RU": load_russia, "SK": load_slovakia, "LV": load_latvia, "HR": load_croatia, "RS": load_serbia, "RO": load_romania}
+        "RU": load_russia, "SK": load_slovakia, "LV": load_latvia, "HR": load_croatia, "RS": load_serbia, "RO": load_romania, "KR": load_korea}
 AUTO = list(LOAD)
 
 
@@ -341,10 +410,22 @@ def search(name, rows):
     return exact, sorted((x for x in hits if x not in exact), key=lambda x: (not norm(x[0]).startswith(key), len(x[0])))
 
 
+def search_korea(name, rows):
+    """По-корейски название ищется точно, русскими и латинскими буквами на слух. На слух совпадение может быть только похожим."""
+    if HANGUL.search(name):
+        key = norm(name).replace(" ", "")
+        same = [(norm(x[0]).replace(" ", ""), x) for x in rows]
+        return [x for n, x in same if n == key], [x for n, x in same if n != key and n.startswith(key) and len(key) > 1]
+    exact, similar = search(name, rows)
+    ear = by_ear(name)
+    return exact, similar + [x for x in rows if len(ear) > 5 and x not in exact and x not in similar and by_ear(x[0]) == ear]
+
+
 WORDS = {"Godkjent": "одобрено", "Ikke godkjent": "НЕ одобрено", "Søknad under behandling": "заявка ещё рассматривается, пока НЕ одобрено", "tak": "работает с иностранцами", "nie": "с иностранцами не работает",
          "zakaz": "деятельность ЗАПРЕЩЕНА", "zawieszona": "деятельность ПРИОСТАНОВЛЕНА", "visa": "даёт визы",
          "valid": "разрешение действует", "listed": "может отправлять работников в другие фирмы", "paused": "работа ПРИОСТАНОВЛЕНА", "revoked": "разрешение ОТОЗВАНО или закончилось",
-         "bankrupt": "идёт БАНКРОТСТВО", "agent": "посредник, зарегистрирован"}
+         "bankrupt": "идёт БАНКРОТСТВО", "agent": "посредник, зарегистрирован",
+         "many": "с таким названием {} агентств, спросите адрес"}
 
 
 def problem(country, row):
@@ -365,12 +446,16 @@ def describe(country, rows, words=WORDS, most=3):
     for x in rows:
         if country == "UK":
             out.setdefault((x[0], x[1]), []).append(x[2])
+        elif country == "KR":
+            out[x[0], ""] = [x[2], words["many"].format(x[4]) if x[4] > 3 else ""]
         elif country == "NO":
             out[x[0], x[1]] = [x[2], "№ " + x[1], words.get(x[3], x[3])]
         else:
             out[x[0], x[1]] = [x[2], "№ " + x[1] if x[1] else "", *(words.get(w, "") for w in x[3:])]
     lines = []
+    letters = {x[0]: x[1] for x in rows} if country == "KR" else {}
     for (title, second), rest in list(out.items())[:most]:
+        title += f" ({letters[title]})" if letters.get(title) else ""
         if country == "UK":
             rest = [second, words["visa"] + " " + ", ".join(dict.fromkeys(rest))]
         lines.append(", ".join(x for x in [title, *rest] if x))
@@ -380,7 +465,7 @@ def describe(country, rows, words=WORDS, most=3):
 # ---------- Правила проверки по странам ----------
 
 CHECKED = "24.12.2026"  # когда справки ниже сверялись с источниками. Меняете справку - поменяйте дату
-CHECKED_LATER = dict.fromkeys(("RU", "SK", "LV", "HR", "RS", "RO"), "26.12.2026")
+CHECKED_LATER = dict.fromkeys(("RU", "SK", "LV", "HR", "RS", "RO", "KR"), "26.12.2026")
 INFO = {
     "TJ": """Таджикистан
 - Агентству, которое отправляет людей на работу за границу, нужна лицензия Министерства труда,
@@ -390,9 +475,12 @@ INFO = {
     "KR": """Корея
 - По программе EPS (виза E-9) набирает только государство. В Таджикистане это Агентство
   по трудоустройству за рубежом при Министерстве труда.
-- Нужно сдать экзамен по корейскому языку, EPS-TOPIK.
+- Нужно сдать экзамен по корейскому языку, EPS-TOPIK. В 2026 году он стоил 330 сомони,
+  записывали людей от 18 до 39 лет.
 - Если частное агентство или человек в Telegram обещает эту программу за деньги,
-  это признак обмана.""",
+  это признак обмана.
+- Агентства, которые ищут работу внутри Кореи, должны быть там зарегистрированы.
+  Напишите мне название, лучше по-корейски, я проверю. Список там обновляют раз в год.""",
     "RU": """Россия
 - Гражданам Таджикистана виза не нужна. Для работы нужен патент.
 - Документы на патент подают в МВД в течение 30 дней после въезда.
@@ -472,7 +560,7 @@ INFO = {
 }
 SOURCE = {
     "TJ": "https://mehnat.tj",
-    "KR": "https://www.eps.go.kr",
+    "KR": "https://www.eps.go.kr, https://asiaplus.news и список агентств " + KR_PAGE,
     "RU": "закон 115-ФЗ, статья 13.3, и https://онлайнинспекция.рф/reminder/243",
     "DE": "https://www.gesetze-im-internet.de/sgb_3/__296.html",
     "AE": "https://u.ae/en/information-and-services/jobs/Find-a-job/searching-for-a-job",
@@ -527,7 +615,7 @@ def main():
             except Exception as e:  # сеть, сайт реестра недоступен
                 print(f"{c}: реестр недоступен ({e.__class__.__name__}: {e})")
                 continue
-            exact, similar = search(name, rows)
+            exact, similar = (search_korea if c == "KR" else search)(name, rows)
             print(f"{c}: {len(rows)} записей, данные от {date}")
             for title, found in (("совпадает", exact), ("похоже", similar)):
                 for line in describe(c, found, most=5):

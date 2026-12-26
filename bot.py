@@ -3,7 +3,7 @@
 С ботом можно просто разговаривать: спросить про работу за рубежом, назвать агентство
 или прислать объявление: текстом, ссылкой или фото. На объявление бот отвечает:
   1) вердикт (Подозрительно / Проверить / Нормально) и причины - по правилам из prompt.md;
-  2) есть ли агентство в официальном реестре страны (Норвегия, Польша, Великобритания, Чехия, Литва, Россия, Словакия, Латвия, Хорватия, Сербия, Румыния);
+  2) есть ли агентство в официальном реестре страны (Норвегия, Польша, Великобритания, Чехия, Литва, Россия, Словакия, Латвия, Хорватия, Сербия, Румыния, Корея);
   3) как проверить вакансию в этой стране вручную.
 Договор в PDF бот тоже читает: показывает опасные условия и сравнивает его с последней вакансией.
 
@@ -498,7 +498,7 @@ def parse_answer(answer):
     return verdict, reasons, agency, country
 
 
-NEW_LISTS = ("RU", *ADDED)
+NEW_LISTS = ("RU", "KR", *ADDED)
 COPY = ("NO", "PL", "CZ", "LT", *NEW_LISTS)  # копии этих реестров бот хранит у себя и обновляет ночью; британский большой, но отвечает всегда
 FRESH_DAYS, COPY_DAYS = 2, 30  # такая копия считается свежей; такой уже не верим
 SLOW = ("LT", *NEW_LISTS)  # литовский список собирается по страницам почти минуту, остальные лежат в больших файлах, поэтому скачиваются только ночью
@@ -582,7 +582,10 @@ def look_up(name, countries):
             if rows is None:
                 out.append((c, False, None, "", None))
                 continue
-            exact, similar = registry.search(name if c == "RU" else latin(name), rows)  # в российском реестре названия по-русски
+            if c == "KR":
+                exact, similar = registry.search_korea(name, rows)
+            else:
+                exact, similar = registry.search(name if c == "RU" else latin(name), rows)  # в российском реестре названия по-русски
             found = exact or similar[:2]
             problems = [registry.problem(c, x) for x in exact]
             out.append((c, bool(exact), found, date if old else "", problems[0] if problems and all(problems) else None))
@@ -609,12 +612,14 @@ REPORT = {
     "foreigners": "Гражданам Таджикистана оно не подходит.",
     "lapsed": "Без аккредитации эта фирма не может отправлять работников в другие компании.",
     "bankrupt": "Во время банкротства работникам могут не заплатить.",
+    "korea": "Такие агентства ищут работу внутри Кореи. Набирать людей из Таджикистана по визе E-9 они не могут.",
     "same": "Объявление мог разместить кто-то другой. Сверьте телефон и почту с официальным сайтом компании.",
     "other": "Это могут быть другие компании, сверьте город и сайт.",
     "license": "Если агентство из Таджикистана, проверьте лицензию в Минтруде, +992 37 250 32-32.",
     "direct": "Если это сам работодатель, например завод или отель, в реестре агентств его может и не быть.",
     "visa": "Без записи там работодатель не может оформить рабочую визу.",
     "latin": "Если знаете название латиницей, пришлите его, так поиск точнее.",
+    "korean": "Корейские агентства записаны в реестре по-корейски. Если ваше из Кореи, попросите его название по-корейски и пришлите мне.",
     "and": " и ",
 }
 
@@ -658,6 +663,9 @@ def registry_report(name, countries, tajik=False, brief=False, agency=False):
     similar = [] if exact else [x for x in results if x[2]]
     down = [x[0] for x in results if x[2] is None]
     none = [x[0] for x in results if x[2] is not None and x not in exact and x not in similar]
+    korean = "KR" in none and not registry.HANGUL.search(name)  # русского названия в корейском списке нет, но это ещё ни о чём не говорит
+    if korean:
+        none.remove("KR")
     blocks = []
     if none and not exact and not similar:
         blocks.append(one_or_many("none", none))
@@ -666,7 +674,7 @@ def registry_report(name, countries, tajik=False, brief=False, agency=False):
     for c, _, rows, _, problem in exact + similar:
         lines = registry.describe(c, rows, tj.REGISTRY_WORDS if tajik else registry.WORDS)
         blocks.append(say["found" if exact else "similar"].format(flag=FLAGS[c], name=name, of=names[c]) + "\n" + "\n".join("- " + x for x in lines)
-                      + ("\n" + say[problem] if problem else ""))
+                      + ("\n" + say[problem] if problem else "") + ("\n" + say["korea"] if c == "KR" else ""))
     if none and (exact or similar):
         blocks.append(say["rest"] if len(none) > 4 else one_or_many("also", none))
     if agency and none and not down:
@@ -682,6 +690,8 @@ def registry_report(name, countries, tajik=False, brief=False, agency=False):
         advice = [] if single and (down or agency) else [say["visa"]] if single == "UK" else [say["direct"]] if single else [say["license"], say["direct"]] if none else [say["license"]]
         if not single and none and re.search("[а-яё]", name, re.I):
             advice.append(say["latin"])
+        if korean:
+            advice.append(say["korean"])
         if advice:
             blocks.append("\n\n".join(advice))
     return "\n\n".join(blocks)

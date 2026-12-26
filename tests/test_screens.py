@@ -167,7 +167,7 @@ def troubles():
             for row in (None, [], ["OLDEN JOB LTD", *ROWS[c][0][1:]], ["BIG OLDEN JOB", *ROWS[c][0][1:]]):
                 registers(**{c: row and [row] if row is not None else None})
                 p = say(f"{lang} реестр {c} {row}", chat, text=AD[lang])
-                check(f"{lang} реестр {c} {row}: про агентство сказано", "olden job" in p["text"].lower() or (row is None and texts.COUNTRY_NAMES[c][:4] in p["text"]), p["text"])
+                check(f"{lang} реестр {c} {row}: про агентство сказано", "olden job" in p["text"].lower() or (row is None and texts.COUNTRY_NAMES[c][:4] in p["text"]) or c == "KR" and not row, p["text"])
         bot.judge = JUDGE
 
 
@@ -180,7 +180,8 @@ ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW A
         "RU": [["НАДЁЖНЫЕ ЛЮДИ / НЛ", "9715399358", "", "valid"], ["СТАРЫЙ СКЛАД", "9715399359", "", "revoked"], ["ТИХИЙ СКЛАД", "9715399360", "", "paused"]],
         "SK": [["Trenkwalder a.s.", "35861169", "Bratislava", "valid"], ["Dom Job s.r.o.", "44382669", "", "agent"]],
         "LV": [["SIA \"7DRIVE\"", "44103123102", "Rīga", "valid"]], "HR": [["3ida employment d.o.o.", "", "Zagreb", "valid"], ["Stari Posao d.o.o.", "", "Split", "bankrupt"]],
-        "RS": [["DEKRA OUTSOURCING", "20798033", "", "valid"], ["AT AFRICA LINK", "", "", "zakaz"]], "RO": [["WORK FORCE SRL", "19063522", "Bucureşti", "valid"]]}
+        "RS": [["DEKRA OUTSOURCING", "20798033", "", "valid"], ["AT AFRICA LINK", "", "", "zakaz"]], "RO": [["WORK FORCE SRL", "19063522", "Bucureşti", "valid"]],
+        "KR": [["하나인력", "Хана инрёк", "Ансан, Сеул, Пусан", "korea", 40], ["Crimson Jobs", "", "Сеул", "korea", 1], ["조은건설인력", "Чоынгонсоль инрёк", "Ульджин", "korea", 1]]}
 
 
 REAL_LOAD = dict(registry.LOAD)
@@ -238,9 +239,38 @@ def files():
         check("файл Сербии", got == {"DEKRA": ["20798033", "", "valid"], "OLD": ["5", "", "revoked"], "AT AFRICA LINK": ["", "", "zakaz"], "NjEGOŠ": ["", "", "zakaz"]}, got)
         got = rows("RO", {"registrul-national": link("Date-activi-la30-09-2026.xlsx"), "30-09": excel([{"B": "A SRL", "E": "1", "C": "SECTOR 2, BUCUREŞTI", "F": "MEDIERE A MUNCII"}, {"B": "B SRL", "E": "2", "F": "INFORMARE"}])})
         check("файл Румынии", got == {"A SRL": ["1", "Bucureşti", "valid"]}, got)
+        page, table = b"fn_fileDataDown('15068777', 'uddi:1', '')", "연도,소재지,사업장명\n2026,경기도 안산시 상록구,하나인력\n2026,서울특별시 금천구,(주)하나인력\n2026,부산광역시 북구,Crimson Jobs\n"
+        pages = lambda extra: {"fileData.do": page, "selectFile": '{"atchFileId": "F1", "fileDetailSn": "1", "name": "현황_20261031"}'.encode(), "fileDownload": (table + "".join(f"2026,경기도 평택시,가나{i}\n" for i in range(extra))).encode("cp949")}
+        got = rows("KR", pages(5000))
+        check("файл Кореи", (got["하나인력"], got["Crimson Jobs"]) == (["Хана инрёк", "Ансан, Сеул", "korea", 2], ["", "Пусан", "korea", 1]), got and got["하나인력"])
+        check("файл Кореи: неполный - это сбой", rows("KR", pages(5)) is None)
         check("нет ссылки на файл - это сбой", rows("LV", {"darbiekart": b"<html></html>"}) is None)
     finally:
         registry.get, registry.full = get, full
+
+
+def korea():
+    """Корейский список на корейском: точно ищем по-корейски, русскими и латинскими буквами на слух."""
+    registers()
+    many = "하나인력 (Хана инрёк), Ансан, Сеул, Пусан, с таким названием 40 агентств, спросите адрес"
+    for name in ("하나인력", "하나 인력", "(주)하나인력"):
+        text = bot.registry_report(name, ["KR"])
+        check(f"Корея: {name} найдено точно", "есть в официальном реестре Кореи" in text and many in text and "E-9" in text, text)
+    for name in ("Хана инрёк", "хана инрек", "Hana Inryeok", "Чоынгонсоль инрек"):
+        text = bot.registry_report(name, bot.registry.AUTO)
+        check(f"Корея: {name} похоже на слух", "В реестре Кореи есть похожие названия" in text and "есть в официальном" not in text and "E-9" in text, text)
+    text = bot.registry_report("Crimson Jobs", bot.registry.AUTO)
+    check("Корея: название латиницей", "есть в официальном реестре Кореи" in text and "Crimson Jobs, Сеул" in text, text)
+    text = bot.registry_report("Мир работы", ["KR"], agency=True)
+    check("Корея: русское название не найдено, просим корейское", "нет в" not in text and "по-корейски" in text, text)
+    text = bot.registry_report("없는인력", ["KR"], agency=True)
+    check("Корея: корейского названия нет в списке", "нет в официальном реестре Кореи" in text and bot.registry.KR_PAGE in text, text)
+    text = bot.registry_report("하나인력", ["KR"], tajik=True)
+    check("Корея на таджикском", "бо ин ном 40 агентӣ ҳаст" in text and "E-9" in text, text)
+    bot.judge = lambda ad: "1 | С | Нормально | понятно\nАГЕНТСТВО | Самсунг | KR"
+    text = say("Корея: прямой работодатель", text="Завод Самсунг ищет сварщика в Корее. Зарплата 2 млн вон в месяц, договор, работодатель напрямую.")["text"]
+    check("Корея: завод в списке агентств не ищем", "реестр" not in text, text)
+    bot.judge = JUDGE
 
 
 def registers(**rows):
@@ -557,6 +587,7 @@ def lithuania():
         registry.urllib.request.build_opener = was
         load.cache_clear()
     files()
+    korea()
     registers()
     calls, slow = [], bot.registry.LOAD["LT"]
     bot.registry.LOAD["LT"] = lambda: calls.append(1) or slow()
