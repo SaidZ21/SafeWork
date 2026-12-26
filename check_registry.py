@@ -392,8 +392,8 @@ PAGE = {"NO": "https://www.arbeidstilsynet.no/bemanningsvirksomhet/", "PL": "htt
         "UK": "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers",
         "CZ": "https://mpsv.gov.cz/hledani-agentur-prace", "LT": LT_PAGE,
         "RU": "https://rostrud.gov.ru/reyestr/akkreditatsiya-chastnykh-agentstv-zanyatosti/", "SK": SK_PAGE, "LV": LV_PAGE, "HR": HR_PAGE, "RS": RS_PAGE, "RO": RO_PAGE, "KR": KR_PAGE}
-LOAD = {"NO": load_norway, "PL": load_poland, "UK": load_uk, "CZ": load_czechia, "LT": load_lithuania,
-        "RU": load_russia, "SK": load_slovakia, "LV": load_latvia, "HR": load_croatia, "RS": load_serbia, "RO": load_romania, "KR": load_korea}
+LOAD = {"RU": load_russia, "KR": load_korea, "PL": load_poland, "LT": load_lithuania, "LV": load_latvia, "UK": load_uk,  # в этом порядке бот называет страны
+        "CZ": load_czechia, "SK": load_slovakia, "RO": load_romania, "HR": load_croatia, "RS": load_serbia, "NO": load_norway}
 AUTO = list(LOAD)
 
 

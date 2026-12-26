@@ -646,6 +646,11 @@ def unconfirmed(name, country, ad):
     return bool(name and country in AGENCY_ONLY and simple.is_agency(name, ad) and not look_up(name, [country])[0][1])
 
 
+def where_to_look(name):
+    """Название корейскими буквами может быть только в корейском реестре, остальные ищем везде."""
+    return ["KR"] if registry.HANGUL.search(name) else registry.AUTO
+
+
 def registry_report(name, countries, tajik=False, brief=False, agency=False):
     """Ответ о фирме: что нашлось, где не нашлось, какой реестр не ответил и что делать дальше.
     brief - без совета сверить телефон: в ответе на объявление он уже есть. agency - это точно агентство, а не работодатель."""
@@ -1407,7 +1412,7 @@ def check_ad_tj(ad):
 def find_agency_tj(name):
     if len(registry.norm(name)) < 3:
         return tj.ASK_AGENCY
-    return registry_report(name[:80], registry.AUTO, tajik=True)
+    return registry_report(name[:80], where_to_look(name), tajik=True)
 
 
 def free_tj(text, chat_id, spare):
@@ -1566,7 +1571,7 @@ def latin(name):
 def find_agency(name):
     if len(registry.norm(name)) < 3:
         return ASK_AGENCY
-    return registry_report(name[:80], registry.AUTO)
+    return registry_report(name[:80], where_to_look(name))
 
 
 JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набор|набира|приглаша|оклад|зарплат|график|смен[аы]|опыт"

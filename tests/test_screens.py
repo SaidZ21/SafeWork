@@ -259,6 +259,10 @@ def korea():
     for name in ("Хана инрёк", "хана инрек", "Hana Inryeok", "Чоынгонсоль инрек"):
         text = bot.registry_report(name, bot.registry.AUTO)
         check(f"Корея: {name} похоже на слух", "В реестре Кореи есть похожие названия" in text and "есть в официальном" not in text and "E-9" in text, text)
+    text = bot.find_agency("하나인력")
+    check("Корея: корейское название ищем только в Корее", "есть в официальном реестре Кореи" in text and "остальных" not in text and "Норвег" not in text, text)
+    text = bot.find_agency("없는인력")
+    check("Корея: не нашли, другие страны не называем", "нет в официальном реестре Кореи" in text and "Норвег" not in text, text)
     text = bot.registry_report("Crimson Jobs", bot.registry.AUTO)
     check("Корея: название латиницей", "есть в официальном реестре Кореи" in text and "Crimson Jobs, Сеул" in text, text)
     text = bot.registry_report("Мир работы", ["KR"], agency=True)
@@ -315,9 +319,9 @@ def agencies():
     for name, country in (("Trenkwalder", "Словакии"), ("7drive", "Латвии"), ("3ida employment", "Хорватии"), ("Dekra Outsourcing", "Сербии"), ("Work Force", "Румынии")):
         check(f"новые страны, нашли: {name}", f"есть в официальном реестре {country}" in ask("ru", name), ask("ru", name))
     text = ask("ru", "Дилшод Тревел")
-    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах Норвегии, Польши, Великобритании, Чехии, Литвы, России, Словакии, Латвии, Хорватии, Сербии и Румынии.") and "Минтруде" in text and "латиницей" in text, text)
+    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах России, Польши, Литвы, Латвии, Великобритании, Чехии, Словакии, Румынии, Хорватии, Сербии и Норвегии.") and "Минтруде" in text and "латиницей" in text, text)
     text = ask("ru", "Nobody", NO=None, PL=None)
-    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в реестрах Великобритании, Чехии, Литвы, России, Словакии, Латвии, Хорватии, Сербии и Румынии.\n\nРеестры Норвегии и Польши сейчас не отвечают"), text)
+    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в реестрах России, Литвы, Латвии, Великобритании, Чехии, Словакии, Румынии, Хорватии и Сербии.\n\nРеестры Польши и Норвегии сейчас не отвечают"), text)
     check("не ответил: даём ссылки, где искать самому", all(bot.registry.PAGE[c] in text for c in ("NO", "PL")) and bot.registry.PAGE["UK"] not in text and "Godkjent" in text, text)
     text = ask("ru", "Olden Job", NO=None)
     check("уже нашли в другой стране: лишних ссылок нет", "Реестр Норвегии сейчас не отвечает" in text and "https://" not in text, text)
