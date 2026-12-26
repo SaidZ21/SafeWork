@@ -251,6 +251,23 @@ def country(text):
     return found[0] if len(found) == 1 else None
 
 
+# Страны, для которых у бота нет ни реестра, ни памятки
+OTHER = (r"турци|туркия|казахстан|қазоқистон|узбекистан|ӯзбекистон|киргизи|кыргызстан|қирғизистон|беларус|украин|катар|қатар|саудовск\w+\s+арави|кувейт|қувайт|бахрейн|\bоман|израил|исроил|япони|"
+         r"болгари|венгри|итали|испани|франци|португали|греци|кипр|финлянди|швеци|дани[яию]|эстони|голланди|нидерланд|бельги|австри|швейцари|словени|молдав|\bсша\b|америк|канад|"
+         r"\bturkey\b|\bqatar\b|\bsaudi\s+arabia\b|\bbulgaria\b|\bhungary\b|\bitaly\b|\bspain\b|\bfinland\b|\bsweden\b|\bestonia\b|\bjapan\b|\bcanada\b|\busa\b")
+
+
+def agency_and_country(text):
+    """«Olden Job в Польше» -> («Olden Job», "PL"). Код None, если страны в запросе нет, и пустой, если о такой стране бот ничего не знает."""
+    for code, words in [*COUNTRIES, ("TJ", r"таджикистан|то[ҷч]икистон|душанбе"), ("", OTHER)]:
+        place = rf"(?:(?:в|во|из|дар|аз|ба|in|from)\s+)?(?:(?:южн\w+|south)\s+)?\w*?(?:{words})\w*(?:\s+[ҷч]анубӣ)?"
+        for found in (re.search(rf"[\s,(-]+{place}\W*$", text, re.I), re.search(rf"^{place}[\s,-]+", text, re.I)):
+            rest = found and (text[:found.start()] + text[found.end():]).strip(" ,()-«»\"")
+            if rest:
+                return rest, code
+    return text, None
+
+
 def company(text):
     """Название фирмы в вопросе «Olden Job нормальная фирма?» или None."""
     found = re.search(r"[«\"“]([^»\"”]{3,60})[»\"”]", text) or re.search(r"\b([A-Z][\w&.-]*(?:\s+[A-Z&][\w&.-]*)*)", text) or \

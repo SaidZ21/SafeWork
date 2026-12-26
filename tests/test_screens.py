@@ -167,7 +167,7 @@ def troubles():
             for row in (None, [], ["OLDEN JOB LTD", *ROWS[c][0][1:]], ["BIG OLDEN JOB", *ROWS[c][0][1:]]):
                 registers(**{c: row and [row] if row is not None else None})
                 p = say(f"{lang} реестр {c} {row}", chat, text=AD[lang])
-                check(f"{lang} реестр {c} {row}: про агентство сказано", "olden job" in p["text"].lower() or (row is None and texts.COUNTRY_NAMES[c][:4] in p["text"]) or c == "KR" and not row, p["text"])
+                check(f"{lang} реестр {c} {row}: про агентство сказано", "olden job" in p["text"].lower() or (row is None and texts.COUNTRY_NAMES[c][:4] in p["text"]) or c == "KR" and not row or c == "AE" and (not row or row[0] != "OLDEN JOB LTD"), p["text"])
         bot.judge = JUDGE
 
 
@@ -181,6 +181,8 @@ ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW A
         "SK": [["Trenkwalder a.s.", "35861169", "Bratislava", "valid"], ["Dom Job s.r.o.", "44382669", "", "agent"]],
         "LV": [["SIA \"7DRIVE\"", "44103123102", "Rīga", "valid"]], "HR": [["3ida employment d.o.o.", "", "Zagreb", "valid"], ["Stari Posao d.o.o.", "", "Split", "bankrupt"]],
         "RS": [["DEKRA OUTSOURCING", "20798033", "", "valid"], ["AT AFRICA LINK", "", "", "zakaz"]], "RO": [["WORK FORCE SRL", "19063522", "Bucureşti", "valid"]],
+        "DE": [["Olden Personal GmbH & Co. KG", "", "Berlin, Dresden", "listed"], ["Randstad Deutschland GmbH & Co. KG", "", "Dresden", "listed"]],
+        "AE": [["Maids Cc Domestic Workers Services", "", "https://mohre.gov.ae/en/services/approved-services-centers-new1/maids-cc-domestic-workers-services", "domestic"]],
         "KR": [["하나인력", "Хана инрёк", "Ансан, Сеул, Пусан", "korea", 40], ["Crimson Jobs", "", "Сеул", "korea", 1], ["조은건설인력", "Чоынгонсоль инрёк", "Ульджин", "korea", 1]]}
 
 
@@ -244,6 +246,15 @@ def files():
         got = rows("KR", pages(5000))
         check("файл Кореи", (got["하나인력"], got["Crimson Jobs"]) == (["Хана инрёк", "Ансан, Сеул", "korea", 2], ["", "Пусан", "korea", 1]), got and got["하나인력"])
         check("файл Кореи: неполный - это сбой", rows("KR", pages(5)) is None)
+        page = lambda extra: ("processVerleiher(" + json.dumps([{"name1": "Bau", "name2": "GmbH & Co. KG", "name3": "", "ort": o, "staat": c} for o, c in (("Dresden I", "Deutschland"), ("Berlin, Mitte", "Deutschland"), ("Riga", "Lettland"))]
+                                                              + [{"name1": f"F{i}", "name2": "", "name3": "", "ort": "Bonn", "staat": "Deutschland"} for i in range(extra)]) + ");").encode()
+        got = rows("DE", {"gesamt": page(5000)})
+        check("файл Германии", got["Bau GmbH & Co. KG"] == ["", "Dresden, Berlin, Riga 🇱🇻", "listed"], got["Bau GmbH & Co. KG"])
+        check("файл Германии: неполный - это сбой", rows("DE", {"gesamt": page(5)}) is None)
+        page = lambda extra: "".join(f"<loc>https://mohre.gov.ae/en/services/approved-services-centers-new1/{x}</loc>" for x in ("al-noor-domestic-workers-services-llcsp", "copy-top-businessmen-services", *(f"n{i}-domestic-workers-services-center" for i in range(extra)))).encode()
+        got = rows("AE", {"sitemap": page(80)})
+        check("карта сайта ОАЭ", len(got) == 81 and got["Al Noor Domestic Workers Services"][1].endswith("/al-noor-domestic-workers-services-llcsp"), list(got)[:3])
+        check("карта сайта ОАЭ: неполная - это сбой", rows("AE", {"sitemap": page(5)}) is None)
         check("нет ссылки на файл - это сбой", rows("LV", {"darbiekart": b"<html></html>"}) is None)
     finally:
         registry.get, registry.full = get, full
@@ -277,6 +288,32 @@ def korea():
     bot.judge = JUDGE
 
 
+def countries():
+    """Поиск сразу во всех странах, страна в запросе и кнопка, если ничего не нашли."""
+    registers()
+    find = lambda name: bot.find_agency(name)
+    for name in ("Olden Job Польша", "Olden Job, Польша", "Olden Job в Польше", "Польша Olden Job", "агентство Olden Job"):
+        check(f"страна в запросе: {name}", "«Olden Job» есть в официальном реестре Польши" in find(name) and "другой страны" not in find(name), find(name))
+    text = find("Olden Job Чехия")
+    check("нашли в другой стране", text.startswith("В реестре Чехии такого названия нет, но оно есть в реестре другой страны.") and "реестре Польши" in text, text)
+    check("страна в самом названии", "«Randstad Deutschland» есть в официальном реестре Германии" in find("Randstad Deutschland"), find("Randstad Deutschland"))
+    check("ОАЭ: центр домашних работников", "домашних работников" in find("Maids.cc Domestic Workers Services") and "mohre.gov.ae/en/services/approved-services-centers-new1/" in find("Maids.cc Domestic Workers Services"))
+    text = bot.registry_report("Nobody", ["DE"], agency=True)
+    check("Германия: объясняем, кто в списке", "просто подбирает работу" in text and bot.registry.PAGE["DE"] in text, text)
+    force = [bot.ASK_AGENCY, bot.tj.ASK_AGENCY]
+    for lang, question, name, button, words in (("ru", force[0], "Nobody", "pick::ru", "Это ещё не значит обман"), ("ru", force[0], "Nobody Польша", "rules:PL:ru", "Это ещё не значит обман"), ("ru", force[0], "Nobody Китай", "rules:CN:ru", "Открытого списка"),
+                                                ("ru", force[0], "Nobody Турция", None, "Открытого списка"), ("tj", force[1], "Nobody", "pick::tj", "маънои фиребро надорад"), ("tj", force[1], "Nobody Полша", "rules:PL:tj", "маънои фиребро надорад")):
+        p = say(f"{lang} не нашли: {name}", text=name, reply_to_message={"text": question})
+        got = [b["callback_data"] for row in p["reply_markup"].get("inline_keyboard", []) for b in row]
+        check(f"{lang} не нашли: {name}: кнопка", got == ([button] if button else []) and words in p["text"] and "«Nobody»" in p["text"], (got, p["text"]))
+    p = say("нашли: кнопки выбора страны нет", text="Olden Job", reply_to_message={"text": force[0]})
+    check("нашли: кнопки выбора страны нет", "inline_keyboard" not in p["reply_markup"], p)
+    for lang, keys in (("ru", bot.COUNTRIES), ("tj", bot.COUNTRIES_TJ)):
+        sent.clear()
+        bot.press({"id": "1", "data": f"pick::{lang}", "message": {"chat": {"id": 7, "type": "private"}, "message_id": 1}})
+        check(f"{lang} кнопка «Выбрать страну» открывает страны", sent and sent[-1].get("reply_markup") == keys, sent)
+
+
 def registers(**rows):
     """Подставные реестры. None - сайт реестра не отвечает."""
     def load(found):
@@ -298,7 +335,6 @@ def agencies():
         bot._lang[chat] = lang
         return say(f"{lang} фирма {name} {[c for c, v in rows.items() if v is None]}", chat, text="/agency " + name)["text"]
     check("найдено", "🇵🇱 «Olden Job» есть в официальном реестре Польши\n- OLDEN JOB SP. Z O.O., Gdańsk, № 34180, работает с иностранцами" in ask("ru", "Olden Job"))
-    check("найдено: где ещё нет", "В реестрах остальных стран, где я ищу, такого названия нет." in ask("ru", "Olden Job"))
     check("найдено русскими буквами", "есть в официальном реестре Польши" in ask("ru", "олден джоб"))
     check("виды виз в одной строке", "HOPS Labour Solutions Ltd, Ross-on-Wye, даёт визы Seasonal Worker, Skilled Worker" in ask("ru", "HOPS Labour Solutions"))
     for name in ("Stop Job", "Bad Crew", "Wait Crew", "Odd Crew"):
@@ -319,9 +355,9 @@ def agencies():
     for name, country in (("Trenkwalder", "Словакии"), ("7drive", "Латвии"), ("3ida employment", "Хорватии"), ("Dekra Outsourcing", "Сербии"), ("Work Force", "Румынии")):
         check(f"новые страны, нашли: {name}", f"есть в официальном реестре {country}" in ask("ru", name), ask("ru", name))
     text = ask("ru", "Дилшод Тревел")
-    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах России, Польши, Литвы, Латвии, Великобритании, Чехии, Словакии, Румынии, Хорватии, Сербии и Норвегии.") and "Минтруде" in text and "латиницей" in text, text)
+    check("не найдено", text.startswith("«Дилшод Тревел» нет в реестрах 14 стран. Это ещё не значит обман.\n\nПроверьте") and "Минтруде" in text and "латиницей" in text and text.endswith("Выберите страну агентства, я покажу, как его проверить."), text)
     text = ask("ru", "Nobody", NO=None, PL=None)
-    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в реестрах России, Литвы, Латвии, Великобритании, Чехии, Словакии, Румынии, Хорватии и Сербии.\n\nРеестры Польши и Норвегии сейчас не отвечают"), text)
+    check("не ответил - это не «не найдено»", text.startswith("«Nobody» нет в реестрах 12 стран. Это ещё не значит обман.\n\nРеестры Польши и Норвегии сейчас не отвечают"), text)
     check("не ответил: даём ссылки, где искать самому", all(bot.registry.PAGE[c] in text for c in ("NO", "PL")) and bot.registry.PAGE["UK"] not in text and "Godkjent" in text, text)
     text = ask("ru", "Olden Job", NO=None)
     check("уже нашли в другой стране: лишних ссылок нет", "Реестр Норвегии сейчас не отвечает" in text and "https://" not in text, text)
@@ -592,6 +628,7 @@ def lithuania():
         load.cache_clear()
     files()
     korea()
+    countries()
     registers()
     calls, slow = [], bot.registry.LOAD["LT"]
     bot.registry.LOAD["LT"] = lambda: calls.append(1) or slow()

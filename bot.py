@@ -3,7 +3,7 @@
 С ботом можно просто разговаривать: спросить про работу за рубежом, назвать агентство
 или прислать объявление: текстом, ссылкой или фото. На объявление бот отвечает:
   1) вердикт (Подозрительно / Проверить / Нормально) и причины - по правилам из prompt.md;
-  2) есть ли агентство в официальном реестре страны (Норвегия, Польша, Великобритания, Чехия, Литва, Россия, Словакия, Латвия, Хорватия, Сербия, Румыния, Корея);
+  2) есть ли агентство в официальном реестре страны (Норвегия, Польша, Великобритания, Чехия, Литва, Россия, Словакия, Латвия, Хорватия, Сербия, Румыния, Корея, Германия, ОАЭ);
   3) как проверить вакансию в этой стране вручную.
 Договор в PDF бот тоже читает: показывает опасные условия и сравнивает его с последней вакансией.
 
@@ -62,6 +62,9 @@ START = """Салом! Я SafeWork. Помогаю не попасться на 
 BTN_CHECK, BTN_AGENCY, BTN_COUNTRY, BTN_BACK = \
     "🔎 Проверить объявление", "🏢 Найти агентство", "🌍 Правила по странам", "⬅️ Назад"
 ASK_AGENCY = "Напишите название агентства или компании так, как оно указано в объявлении."
+ASK_AGENCY += f"\n\nЯ ищу сразу в реестрах {len(registry.AUTO)} стран. Можно добавить и страну, например «Olden Job Польша»."
+tj.ASK_AGENCY += f"\n\nМан якбора дар феҳристҳои {len(registry.AUTO)} кишвар меҷӯям. Номи кишварро ҳам илова кардан мумкин аст, масалан «Olden Job Полша»."
+PICK, PICK_ASK = "🌍 Выбрать страну", "Выберите страну агентства."
 
 REMINDER = ("Не платите за оформление вперёд и не отправляйте паспорт, пока не проверили компанию. "
             "Лицензию агентства можно уточнить в Министерстве труда по телефону +992 37 250 32-32 или почте info@mehnat.tj.")
@@ -498,7 +501,7 @@ def parse_answer(answer):
     return verdict, reasons, agency, country
 
 
-NEW_LISTS = ("RU", "KR", *ADDED)
+NEW_LISTS = ("RU", "KR", "DE", "AE", *ADDED)
 COPY = ("NO", "PL", "CZ", "LT", *NEW_LISTS)  # копии этих реестров бот хранит у себя и обновляет ночью; британский большой, но отвечает всегда
 FRESH_DAYS, COPY_DAYS = 2, 30  # такая копия считается свежей; такой уже не верим
 SLOW = ("LT", *NEW_LISTS)  # литовский список собирается по страницам почти минуту, остальные лежат в больших файлах, поэтому скачиваются только ночью
@@ -603,7 +606,6 @@ REPORT = {
     "not_exact": "Точного совпадения с «{name}» нет.",
     "similar": "{flag} В реестре {of} есть похожие названия",
     "none1": "«{name}» нет в официальном реестре {of}.", "none": "«{name}» нет в реестрах {of}.",
-    "also1": "В реестре {of} такого названия нет.", "also": "В реестрах {of} такого названия нет.", "rest": "В реестрах остальных стран, где я ищу, такого названия нет.",
     "down1": "Реестр {of} сейчас не отвечает, проверить «{name}» там не удалось.", "down": "Реестры {of} сейчас не отвечают, проверить «{name}» там не удалось.",
     "self": "Поищите название здесь",
     "self_no": "В Норвегии у агентства должен стоять статус Godkjent, это значит «одобрено».",
@@ -618,7 +620,13 @@ REPORT = {
     "license": "Если агентство из Таджикистана, проверьте лицензию в Минтруде, +992 37 250 32-32.",
     "direct": "Если это сам работодатель, например завод или отель, в реестре агентств его может и не быть.",
     "visa": "Без записи там работодатель не может оформить рабочую визу.",
-    "latin": "Если знаете название латиницей, пришлите его, так поиск точнее.",
+    "home": "Это центр по найму домашних работников, например нянь и горничных.",
+    "germany": "В этом списке только фирмы, которые отправляют работников в другие компании. Агентства, которое просто подбирает работу, там может и не быть.",
+    "nowhere": "«{name}» нет в реестрах {n} стран. Это ещё не значит обман.",
+    "spelling": "Проверьте, правильно ли написано название.", "letters": "Лучше писать его латиницей, а корейское агентство по-корейски.",
+    "elsewhere": "В реестре {of} такого названия нет, но оно есть в реестре другой страны.",
+    "no_list": "Открытого списка агентств этой страны у меня нет.",
+    "pick": "Выберите страну агентства, я покажу, как его проверить.",
     "korean": "Корейские агентства записаны в реестре по-корейски. Если ваше из Кореи, попросите его название по-корейски и пришлите мне.",
     "and": " и ",
 }
@@ -632,7 +640,10 @@ def new_country(ad):
 
 def worth_showing(name, country, ad):
     """В новых списках только посредники. Если прямого работодателя там нет, это обычное дело, и человека не надо пугать.
-    В России много фирм с одинаковыми названиями, поэтому завод там не ищем вообще: нашлась бы другая фирма."""
+    В России много фирм с одинаковыми названиями, поэтому завод там не ищем вообще: нашлась бы другая фирма.
+    В списке ОАЭ только центры по найму домашних работников, поэтому остальных агентств там быть и не должно."""
+    if country == "AE":
+        return look_up(name, ["AE"])[0][1]
     return country in registry.AUTO and (country not in NEW_LISTS or simple.is_agency(name, ad) or country != "RU" and look_up(name, [country])[0][1])
 
 
@@ -646,16 +657,11 @@ def unconfirmed(name, country, ad):
     return bool(name and country in AGENCY_ONLY and simple.is_agency(name, ad) and not look_up(name, [country])[0][1])
 
 
-def where_to_look(name):
-    """Название корейскими буквами может быть только в корейском реестре, остальные ищем везде."""
-    return ["KR"] if registry.HANGUL.search(name) else registry.AUTO
-
-
-def registry_report(name, countries, tajik=False, brief=False, agency=False):
+def registry_report(name, countries, tajik=False, brief=False, agency=False, asked=None):
     """Ответ о фирме: что нашлось, где не нашлось, какой реестр не ответил и что делать дальше.
-    brief - без совета сверить телефон: в ответе на объявление он уже есть. agency - это точно агентство, а не работодатель."""
+    asked - страна, которую человек назвал сам. brief - без совета сверить телефон: в ответе на объявление он уже есть. agency - это точно агентство, а не работодатель."""
     say, names = (tj.REPORT, tj.COUNTRY_NAMES) if tajik else (REPORT, COUNTRY_OF)
-    name = name.strip("«»\"'“” .")
+    name, wide = name.strip("«»\"'“” ."), len(countries) > 1
 
     def of(codes):
         words = [names[c] for c in codes]
@@ -668,20 +674,22 @@ def registry_report(name, countries, tajik=False, brief=False, agency=False):
     similar = [] if exact else [x for x in results if x[2]]
     down = [x[0] for x in results if x[2] is None]
     none = [x[0] for x in results if x[2] is not None and x not in exact and x not in similar]
-    korean = "KR" in none and not registry.HANGUL.search(name)  # русского названия в корейском списке нет, но это ещё ни о чём не говорит
+    korean = not wide and "KR" in none and not registry.HANGUL.search(name)  # русского названия в корейском списке нет, но это ещё ни о чём не говорит
     if korean:
         none.remove("KR")
     blocks = []
+    if wide and asked in none and (exact or similar):
+        blocks.append(say["elsewhere"].format(of=names[asked]))
     if none and not exact and not similar:
-        blocks.append(one_or_many("none", none))
+        blocks.append(say["nowhere"].format(name=name, n=len(none)) if len(none) > 4 else one_or_many("none", none))
+        if none == ["DE"]:
+            blocks.append(say["germany"])
     if similar:
         blocks.append(say["not_exact"].format(name=name))
     for c, _, rows, _, problem in exact + similar:
         lines = registry.describe(c, rows, tj.REGISTRY_WORDS if tajik else registry.WORDS)
         blocks.append(say["found" if exact else "similar"].format(flag=FLAGS[c], name=name, of=names[c]) + "\n" + "\n".join("- " + x for x in lines)
-                      + ("\n" + say[problem] if problem else "") + ("\n" + say["korea"] if c == "KR" else ""))
-    if none and (exact or similar):
-        blocks.append(say["rest"] if len(none) > 4 else one_or_many("also", none))
+                      + ("\n" + say[problem] if problem else "") + ("\n" + say[{"KR": "korea", "AE": "home"}[c]] if c in ("KR", "AE") else ""))
     if agency and none and not down:
         blocks.append("\n".join([say["self"], *(f"{FLAGS[c]} {registry.PAGE[c]}" for c in none)]))
     if down:
@@ -690,11 +698,17 @@ def registry_report(name, countries, tajik=False, brief=False, agency=False):
     blocks += [say["old"].format(of=names[c], date=".".join(reversed(date.split("-")))) for c, _, _, date, _ in results if date]
     if exact or similar:
         blocks += [] if exact and brief else [say["same" if exact else "other"]]
+    elif wide:
+        _found.ask = "?" if asked is None else asked if asked in COUNTRY_INFO else None
+        cyrillic = re.search("[а-яё]", name, re.I)
+        blocks += [say["no_list"]] if asked is not None and asked not in registry.AUTO else []
+        blocks += [say["spelling"] + (" " + say["letters"] if cyrillic else "")] if none else []
+        blocks += [say["license"]] if asked in (None, "TJ") else []
+        blocks += [say["direct"]] if none else []
+        blocks += [say["pick"]] if asked is None else []
     else:
-        single = countries[0] if len(countries) == 1 else None
-        advice = [] if single and (down or agency) else [say["visa"]] if single == "UK" else [say["direct"]] if single else [say["license"], say["direct"]] if none else [say["license"]]
-        if not single and none and re.search("[а-яё]", name, re.I):
-            advice.append(say["latin"])
+        single = countries[0]
+        advice = [] if down or agency else [say["visa"]] if single == "UK" else [say["direct"]]
         if korean:
             advice.append(say["korean"])
         if advice:
@@ -1410,9 +1424,7 @@ def check_ad_tj(ad):
 
 
 def find_agency_tj(name):
-    if len(registry.norm(name)) < 3:
-        return tj.ASK_AGENCY
-    return registry_report(name[:80], where_to_look(name), tajik=True)
+    return find_agency(name, tajik=True)
 
 
 def free_tj(text, chat_id, spare):
@@ -1568,10 +1580,17 @@ def latin(name):
     return name
 
 
-def find_agency(name):
+def find_agency(name, tajik=False):
+    """Ищем сразу во всех реестрах: человек часто знает, куда едет, но не знает, где зарегистрировано агентство."""
+    name = re.sub(r"^\s*(?:агентств\w*|агентии?|фирм\w|компани\w|ширкати?)\s+", "", name[:80], flags=re.I)
+    if registry.HANGUL.search(name):  # такое название может быть только в корейском реестре
+        return registry_report(name, ["KR"], tajik)
     if len(registry.norm(name)) < 3:
-        return ASK_AGENCY
-    return registry_report(name[:80], where_to_look(name))
+        return tj.ASK_AGENCY if tajik else ASK_AGENCY
+    short, asked = simple.agency_and_country(name)
+    if asked is None or len(registry.norm(short)) < 3 or any(x[1] for x in look_up(name, registry.AUTO)):  # страна бывает и частью названия, например Randstad Deutschland
+        short, asked = name, None
+    return registry_report(short, sorted(registry.AUTO, key=lambda c: c != asked), tajik, asked=asked)
 
 
 JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набор|набира|приглаша|оклад|зарплат|график|смен[аы]|опыт"
@@ -1759,6 +1778,8 @@ def buttons(tajik):
     if _found.country in COUNTRY_INFO:
         text = tj.RULES.format(tj.COUNTRY_NAMES[_found.country]) if tajik else f"Правила для {COUNTRY_OF[_found.country]}"
         rows.append([{"text": f"{FLAGS[_found.country]} {text}", "callback_data": f"rules:{_found.country}:{lang}"}])
+    if getattr(_found, "ask", None) == "?":
+        rows.append([{"text": words.PICK, "callback_data": f"pick::{lang}"}])
     if _found.verdict:
         rows.append([{"text": words.LIKE, "callback_data": f"vote:up:{lang}"}, {"text": words.DISLIKE, "callback_data": f"vote:down:{lang}"}])
         if share(tajik):
@@ -1782,6 +1803,8 @@ def press(query):
         if kind == "rules" and value in COUNTRY_INFO:
             send(chat_id=chat["id"], text=(tj.INFO if lang == "tj" else COUNTRY_INFO)[value],
                  link_preview_options={"is_disabled": True})
+        elif kind == "pick":
+            send(chat_id=chat["id"], text=tj.PICK_ASK if lang == "tj" else PICK_ASK, reply_markup=COUNTRIES_TJ if lang == "tj" else COUNTRIES)
         elif vote:
             rows = (message.get("reply_markup") or {}).get("inline_keyboard") or []
             left = [r for r in rows if not any(b.get("callback_data", "").startswith("vote:") for b in r)]
@@ -1803,7 +1826,7 @@ def handle(message):
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
     if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
         text += "\n" + hidden[0]
-    _found.country = _found.verdict = _found.ad = _found.kept = _found.partial = None
+    _found.country = _found.verdict = _found.ad = _found.kept = _found.partial = _found.ask = None
     try:
         if not text.startswith("/"):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget
@@ -1826,7 +1849,7 @@ def handle(message):
             answer += "\n\n" + (tj.NOT_OPENED if markup == MAIN_TJ else NOT_OPENED)
     except Exception as e:
         # в журнал идёт только вид ошибки, без текста объявления
-        _found.verdict = _found.country = None
+        _found.verdict = _found.country = _found.ask = None
         print(f"ошибка: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
         answer, markup = ("Не получилось ответить, попробуйте чуть позже. Если вы прислали объявление, "
                           "это не значит, что оно безопасно.\n\n" + REMINDER), MAIN
@@ -1835,7 +1858,9 @@ def handle(message):
                      "Поиск агентства по кнопке работает.\n\n" + REMINDER
         if speaks_tajik(text, chat_id):
             answer, markup = tj.FAILED + "\n\n" + tj.REMINDER, MAIN_TJ
-    if _found.verdict or _found.country:
+    if _found.ask and _found.ask != "?":
+        _found.country = _found.ask
+    if _found.verdict or _found.country or _found.ask:
         markup = buttons(markup == MAIN_TJ)
     try:
         parts = [answer[i:i + 4000] for i in range(0, len(answer), 4000)]

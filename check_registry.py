@@ -13,10 +13,12 @@
   RS  Сербия          - агентства временного трудоустройства из реестра Министерства труда
   RO  Румыния         - посредники из реестра ANOFM
   KR  Корея           - платные агентства занятости из списка Министерства труда
+  DE  Германия        - фирмы с разрешением отправлять работников в другие компании (Bundesagentur für Arbeit)
+  AE  ОАЭ             - центры по найму домашних работников, одобренные MoHRE
 
 Подсказки, как проверить вручную (у этих стран нет открытого реестра для скрипта
 или проверка устроена иначе):
-  TJ Таджикистан, DE Германия, AE ОАЭ, CN Китай
+  TJ Таджикистан, CN Китай
 
 Примеры:
   python check_registry.py "Olden Job"                # все автоматические реестры
@@ -52,6 +54,7 @@ LEGAL_FORMS = [
     "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ", "АКЦИОНЕРНОЕ ОБЩЕСТВО", "ЧАСТНОЕ АГЕНТСТВО ЗАНЯТОСТИ", "ЧАЗ", "ПАО", "ЗАО", "АО",
     "SABIEDRĪBA AR IEROBEŽOTU ATBILDĪBU", "SIA", "ZA PRIVREMENO ZAPOŠLJAVANJE", "J D O O", "D O O", "DOO", "S R L", "SRL", "S C",
     "주식회사", "유한회사", "주",
+    "UG HAFTUNGSBESCHRÄNKT", "CO KGAA", "CO KG", "CO OHG", "MBH", "AG", "KG", "UG", "E K", "LLC", "L L C",
 ]
 PLAIN = {c: unicodedata.normalize("NFKD", chr(c))[0] for c in range(0xC0, 0x250) if unicodedata.decomposition(chr(c))}
 PLAIN.update(str.maketrans({"Ł": "L", "ł": "l", "Ø": "O", "ø": "o", "Đ": "D", "đ": "d", "Æ": "AE", "æ": "ae", "ß": "ss", "Ё": "Е", "ё": "е"}))
@@ -387,13 +390,44 @@ def by_ear(text):
     return re.sub(r"(.)\1+", r"\1", re.sub("[^а-я]", "", text))
 
 
+DE_PAGE = "https://spitzenverbaende.arbeitsagentur.de/"
+AE_PAGE = "https://mohre.gov.ae/en/services/approved-services-centers/domestic-workers-services-centers"
+ABROAD = {"Polen": "🇵🇱", "Litauen": "🇱🇹", "Österreich": "🇦🇹", "Frankreich": "🇫🇷", "Slowakei": "🇸🇰", "Ungarn": "🇭🇺", "Tschechien": "🇨🇿", "Kroatien": "🇭🇷",
+          "Rumänien": "🇷🇴", "Lettland": "🇱🇻", "Niederlande": "🇳🇱", "Slowenien": "🇸🇮", "Bulgarien": "🇧🇬", "Estland": "🇪🇪"}
+
+
+@functools.lru_cache(None)
+def load_germany():
+    """Все, у кого есть разрешение отправлять работников в другие компании. Список обновляется каждый день, филиалы одной фирмы собраны в одну строку."""
+    text, names = get(DE_PAGE + "json/gesamt.json").decode("utf-8-sig", "replace"), {}
+    for x in json.loads(text[text.index("["):text.rindex("]") + 1]):
+        city = re.sub(r" [IVX]+$", "", x["ort"].split(",")[0]) + ("" if x["staat"] == "Deutschland" else " " + ABROAD.get(x["staat"], x["staat"]))
+        names.setdefault(" ".join(" ".join((x["name1"], x["name2"], x["name3"])).split()), []).append(city)
+    if len(names) < 5000:  # сейчас в списке больше 13 тысяч фирм
+        raise OSError("список пришёл не целиком")
+    return time.strftime("%Y-%m-%d"), [[name, "", ", ".join(list(dict.fromkeys(cities))[:3]), "listed"] for name, cities in names.items()]
+
+
+@functools.lru_cache(None)
+def load_emirates():
+    """Центры по найму домашних работников. У каждого есть своя страница на сайте министерства, все они перечислены в карте сайта."""
+    rows = []
+    for link, slug in re.findall(r"<loc>(https://mohre\.gov\.ae/en/services/approved-services-centers-new1/([^<]+))</loc>", get("https://mohre.gov.ae/sitemap.xml").decode("utf-8-sig", "replace")):
+        if re.search("domestic|tadbeer|maids|housekeeping|auxiliary-labor", slug):
+            name = re.sub(r"-(?:llc.*|l-?l-?[cs]\b.*|l-c-c|sole-proprietorship.*|s-?p-?[cs]\b.*|o-?p-?c|one-person)$", "", re.sub(r"-[0-9a-f]{7,8}$", "", slug))
+            rows.append([name.replace("-", " ").title(), "", link, "domestic"])
+    if len(rows) < 60:  # сейчас их больше 130
+        raise OSError("список пришёл не целиком")
+    return time.strftime("%Y-%m-%d"), rows
+
+
 # Страницы, где человек может поискать сам, если реестр не ответил боту
 PAGE = {"NO": "https://www.arbeidstilsynet.no/bemanningsvirksomhet/", "PL": "https://stor.praca.gov.pl/portal/#/kraz",
         "UK": "https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers",
         "CZ": "https://mpsv.gov.cz/hledani-agentur-prace", "LT": LT_PAGE,
-        "RU": "https://rostrud.gov.ru/reyestr/akkreditatsiya-chastnykh-agentstv-zanyatosti/", "SK": SK_PAGE, "LV": LV_PAGE, "HR": HR_PAGE, "RS": RS_PAGE, "RO": RO_PAGE, "KR": KR_PAGE}
-LOAD = {"RU": load_russia, "KR": load_korea, "PL": load_poland, "LT": load_lithuania, "LV": load_latvia, "UK": load_uk,  # в этом порядке бот называет страны
-        "CZ": load_czechia, "SK": load_slovakia, "RO": load_romania, "HR": load_croatia, "RS": load_serbia, "NO": load_norway}
+        "RU": "https://rostrud.gov.ru/reyestr/akkreditatsiya-chastnykh-agentstv-zanyatosti/", "SK": SK_PAGE, "LV": LV_PAGE, "HR": HR_PAGE, "RS": RS_PAGE, "RO": RO_PAGE, "KR": KR_PAGE, "DE": DE_PAGE, "AE": AE_PAGE}
+LOAD = {"RU": load_russia, "KR": load_korea, "DE": load_germany, "PL": load_poland, "LT": load_lithuania, "LV": load_latvia, "UK": load_uk,  # в этом порядке бот называет страны
+        "CZ": load_czechia, "SK": load_slovakia, "RO": load_romania, "HR": load_croatia, "RS": load_serbia, "NO": load_norway, "AE": load_emirates}
 AUTO = list(LOAD)
 
 
@@ -425,7 +459,7 @@ WORDS = {"Godkjent": "одобрено", "Ikke godkjent": "НЕ одобрено
          "zakaz": "деятельность ЗАПРЕЩЕНА", "zawieszona": "деятельность ПРИОСТАНОВЛЕНА", "visa": "даёт визы",
          "valid": "разрешение действует", "listed": "может отправлять работников в другие фирмы", "paused": "работа ПРИОСТАНОВЛЕНА", "revoked": "разрешение ОТОЗВАНО или закончилось",
          "bankrupt": "идёт БАНКРОТСТВО", "agent": "посредник, зарегистрирован",
-         "many": "с таким названием {} агентств, спросите адрес"}
+         "domestic": "адрес и телефон есть по ссылке", "many": "с таким названием {} агентств, спросите адрес"}
 
 
 def problem(country, row):
@@ -465,7 +499,7 @@ def describe(country, rows, words=WORDS, most=3):
 # ---------- Правила проверки по странам ----------
 
 CHECKED = "24.12.2026"  # когда справки ниже сверялись с источниками. Меняете справку - поменяйте дату
-CHECKED_LATER = dict.fromkeys(("RU", "SK", "LV", "HR", "RS", "RO", "KR"), "26.12.2026")
+CHECKED_LATER = dict.fromkeys(("RU", "SK", "LV", "HR", "RS", "RO", "KR", "DE", "AE"), "26.12.2026")
 INFO = {
     "TJ": """Таджикистан
 - Агентству, которое отправляет людей на работу за границу, нужна лицензия Министерства труда,
@@ -494,12 +528,15 @@ INFO = {
 - Посреднику нельзя брать деньги вперёд. Платить можно, только когда трудовой договор
   уже заключён, и не больше 2000 евро.
 - Агентству, которое отправляет работников в другие фирмы (Zeitarbeit), нужно разрешение
-  Erlaubnis zur Arbeitnehmerüberlassung. Попросите его копию.
+  Erlaubnis zur Arbeitnehmerüberlassung. Напишите мне название, я проверю.
+  Сам список здесь https://spitzenverbaende.arbeitsagentur.de
 - Компанию можно найти на https://www.handelsregister.de""",
     "AE": """ОАЭ
 - Работник ничего не платит агентству, за подбор платит работодатель.
 - Лицензию агентства проверяют в министерстве MoHRE, https://www.mohre.gov.ae
-  или телефон 600590000.""",
+  или телефон 600590000.
+- Нянь, горничных и других домашних работников могут набирать только центры, которые одобрил MoHRE.
+  Напишите мне название, я проверю.""",
     "UK": """Великобритания
 - Работодатель, который даёт рабочую визу, должен быть в государственном реестре спонсоров.
   Напишите мне название, я проверю.
