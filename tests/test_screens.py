@@ -188,6 +188,7 @@ ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW A
 
 REAL_LOAD = dict(registry.LOAD)
 REAL_SLOW = bot.SLOW
+REAL_SPARE, bot.spare_copy = bot.spare_copy, lambda country: None  # копия из проекта проверяется отдельно
 
 
 def excel(*sheets):
@@ -321,6 +322,18 @@ def second_chance():
         check("Россия: копии нет, бот скачал сам", "есть в официальном реестре России" in text, text)
         text = bot.registry_report("Maids.cc Domestic Workers Services", ["AE"])
         check("ОАЭ: копии нет, бот скачал сам", "🇦🇪" in text and "не отвечает" not in text, text)
+        spare, day = bot.spare_copy, bot.stats.day
+        bot.spare_copy = REAL_SPARE
+        name, bot.stats.day = json.loads((bot.HERE / "data" / "registry_ru.json").read_text(encoding="utf-8"))["rows"][0][0].split(" / ")[0], lambda shift=0: "2027-01-05"
+        registers(RU=None)
+        text = bot.registry_report(name, ["RU"])
+        check("Россия: сайт не ответил, есть копия в проекте", "есть в официальном реестре России" in text and "искал по копии от 26.12.2026" in text, text)
+        bot.stats.day = lambda shift=0: "2027-02-05"
+        registers(RU=None)
+        text = bot.registry_report(name, ["RU"])
+        check("Россия: копии в проекте больше месяца не верим", "сейчас не отвечает" in text and "по копии" not in text, text)
+        bot.spare_copy, bot.stats.day = spare, day
+        registers()
         text = bot.registry_report("Olden Personal", ["DE"])
         check("Германия ждёт ночного обновления", "сейчас не отвечает" in text, text)
     finally:

@@ -516,6 +516,15 @@ _rows = {}  # страна -> (до какого времени верить, д
 _registry_lock = threading.Lock()
 
 
+def spare_copy(country):
+    """Копия реестра, которая лежит вместе с программой: сайт Роструда иногда не пускает сервер бота. Старше месяца ей не верим."""
+    try:
+        saved = json.loads((HERE / "data" / f"registry_{country.lower()}.json").read_text(encoding="utf-8"))
+        return (saved["date"], saved["date"], saved["rows"]) if stats.days_since(saved["date"]) <= COPY_DAYS else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def registry_rows(country):
     """(дата, строки, старая ли это копия). Строки None - реестр не отвечает и копии нет."""
     until, date, rows, old = _rows.get(country, (0, "", None, False))
@@ -535,7 +544,8 @@ def registry_rows(country):
         _rows[country] = (time.time() + REGISTRY_TTL, date, rows, False)
         stats.save_copy(country, date, rows if country in COPY else None)
     except Exception as e:
-        print(f"реестр {country}: {e.__class__.__name__}", file=sys.stderr)
+        print(f"реестр {country}: {e.__class__.__name__} {getattr(e, 'code', '')}".strip(), file=sys.stderr)
+        copy = copy or spare_copy(country)
         if copy:
             date, rows = copy[1], copy[2]
         _rows[country] = (time.time() + 600, date, rows, rows is not None)  # десять минут не заставляем людей ждать
