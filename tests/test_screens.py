@@ -272,6 +272,14 @@ def korea():
         check(f"Корея: {name} похоже на слух", "В реестре Кореи есть похожие названия" in text and "есть в официальном" not in text and "E-9" in text, text)
     text = bot.find_agency("하나인력")
     check("Корея: корейское название ищем только в Корее", "есть в официальном реестре Кореи" in text and "остальных" not in text and "Норвег" not in text, text)
+    for lang in ("ru", "tj"):
+        chat = next(_chat)
+        bot._lang[chat] = lang
+        bot.ask_model = lambda *a, **k: "Приветствую. Пришлите мне текст объявления."  # так модель отвечала на самом деле
+        text = say(f"{lang} корейское название без кнопки", chat, text="하나인력")["text"]
+        check(f"{lang} корейское название без кнопки", "🇰🇷" in text and "E-9" in text, text)
+    bot.ask_model = ASK
+    check("корейское объявление - не название", not any(map(bot.korean_name, ("Требуются рабочие, 하나인력", "시급 12000원 공장", "하나인력 정상이에요?"))) and bot.korean_name("(주)하나 인력"))
     text = bot.find_agency("없는인력")
     check("Корея: не нашли, другие страны не называем", "нет в официальном реестре Кореи" in text and "Норвег" not in text, text)
     text = bot.registry_report("Crimson Jobs", bot.registry.AUTO)

@@ -1455,6 +1455,8 @@ TROUBLE_TJ = {"БЕДА": "БАЛО", "ОБМАНУЛИ": "ФИРЕБ", "ЗАР�
 
 
 def talk_tj(text, chat_id):
+    if korean_name(text):
+        return find_agency_tj(text)
     if in_trouble(text):
         return tj.ANSWERS[TROUBLE_TJ[in_trouble(text)]][1]
     if simple.small_talk(text):
@@ -1638,8 +1640,15 @@ def urgent(text):
     return in_trouble(links.note(text)) is not None
 
 
+def korean_name(text):
+    """Прислали только корейское название, без кнопки и без вопроса: сразу ищем его в реестре, модель его не узнаёт."""
+    return bool(registry.HANGUL.search(text)) and len(text) <= 40 and "\n" not in text and not re.search(r"[а-яёғӣқӯҳҷ?!:;]|\d{3}", text, re.I)
+
+
 def talk(text, chat_id):
     """Обычный разговор. Модель сама решает: это объявление, вопрос об агентстве или беседа."""
+    if korean_name(text):
+        return find_agency(text)
     if in_trouble(text):
         return READY[in_trouble(text)]
     if simple.small_talk(text):
