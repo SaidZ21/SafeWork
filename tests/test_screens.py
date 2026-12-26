@@ -187,6 +187,7 @@ ROWS = {"NO": [["NORD CREW AS", "912345678", "Bergen", "Godkjent"], ["BAD CREW A
 
 
 REAL_LOAD = dict(registry.LOAD)
+REAL_SLOW = bot.SLOW
 
 
 def excel(*sheets):
@@ -309,6 +310,21 @@ def greeting():
         text = say(f"{lang} /privacy", chat, text="/privacy")["text"]
         check(f"{lang} /privacy", text == words.PRIVACY and "/forget" in text and "7 " in text, text)
     bot.pdf_ready = ready
+
+
+def second_chance():
+    """Ночью Россия и ОАЭ не скачались: бот пробует сам, когда человек спросил, а большие списки ждут ночи."""
+    slow, bot.SLOW = bot.SLOW, REAL_SLOW
+    registers()
+    try:
+        text = bot.registry_report("Надёжные люди", ["RU"])
+        check("Россия: копии нет, бот скачал сам", "есть в официальном реестре России" in text, text)
+        text = bot.registry_report("Maids.cc Domestic Workers Services", ["AE"])
+        check("ОАЭ: копии нет, бот скачал сам", "🇦🇪" in text and "не отвечает" not in text, text)
+        text = bot.registry_report("Olden Personal", ["DE"])
+        check("Германия ждёт ночного обновления", "сейчас не отвечает" in text, text)
+    finally:
+        bot.SLOW = slow
 
 
 def countries():
@@ -652,6 +668,7 @@ def lithuania():
     files()
     korea()
     greeting()
+    second_chance()
     countries()
     registers()
     calls, slow = [], bot.registry.LOAD["LT"]
