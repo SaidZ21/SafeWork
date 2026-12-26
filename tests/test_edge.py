@@ -40,6 +40,19 @@ def thanks():
         check(f"вежливые слова: {text}", bot.simple.small_talk(text), want)
 
 
+def contracts():
+    """Договор узнаётся по нескольким приметам, а слово «договор» в вакансии ничего не значит."""
+    for name, text, want in (
+            ("русский", "ТРУДОВОЙ ДОГОВОР\nг. Москва\nРаботодатель: ООО «Образец». Работник: Образцов Далер.", True),
+            ("вторая страница", "8. Работник обязан возместить расходы.\n9. Реквизиты и подписи сторон", True),
+            ("английский", "EMPLOYMENT AGREEMENT\nEmployer: Example Ltd. Employee: Sample Worker.\nThe Employee shall pay 500 EUR.", True),
+            ("польский", "UMOWA O PRACĘ\nzawarta w dniu 1 marca. Pracownik zobowiązuje się do pracy.", True),
+            ("вакансия с договором", "Требуются упаковщики в Польшу. Официальный трудовой договор, umowa o pracę. Зарплата 30 злотых в час. Работодатель предоставляет жильё.", False),
+            ("условия списком", "Склад в Германии\nКонтракт на 2 года\nРаботник обязан иметь паспорт ЕС\nОплата 14 евро в час", False),
+            ("обычная вакансия", "Повар в Дубай, зарплата 3000 AED, контракт на 2 года, виза за счёт компании", False)):
+        check(f"договор или вакансия: {name}", bot.simple.contract(text), want)
+
+
 def photos():
     """Весь путь фото: скачать из Telegram, прочитать, оценить. Telegram и модель подставные."""
     os.environ["GEMINI_API_KEY"] = "G"
@@ -416,6 +429,7 @@ def main():
         bot.handle({"chat": {"id": 1, "type": "private"}, **m})
         check(f"бот отвечает: {name}", len(sent), 1)
     thanks()
+    contracts()
     photos()
     english()
     print(f"\nСбоев: {len(bad)}")

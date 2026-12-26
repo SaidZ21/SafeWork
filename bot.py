@@ -664,6 +664,12 @@ _checked = {}
 _checked_lock = threading.Lock()
 ONE = "\nБЕЗ ВТОРОЙ ПРОВЕРКИ"  # пометка к ответу: «Нормально» сказала одна запасная модель, проверить её было некому
 ONE_NOTE = "Явных признаков обмана не видно, но вторая проверка сейчас недоступна, поэтому оценка неполная. Пришлите объявление ещё раз через час."
+PART_NOTE = "В том, что я прочитал, признаков обмана не видно. Но прочитал я не всё, поэтому 🟢 не ставлю."
+
+
+def partial():
+    """Прочитано не всё объявление: зелёной оценки тогда быть не может, на пропущенном фото могли просить деньги."""
+    return getattr(_found, "partial", False)
 
 
 def ask_judges(prompt):
@@ -757,6 +763,7 @@ def check_ad(ad):
     reasons = [r for r in reasons if not CODE.search(r)]
     one = verdict == "Нормально" and ONE in answer
     unknown = verdict != "Подозрительно" and unconfirmed(agency, country, ad)
+    note, unfinished = ONE_NOTE if one else None, False
     if verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
@@ -765,11 +772,13 @@ def check_ad(ad):
         reasons = [PROBLEM[registry_problem(agency, country)]]
     elif verdict == "Нормально" and unknown:
         verdict, reasons = "Проверить", []
+    elif verdict == "Нормально" and partial():
+        verdict, reasons, note, unfinished = "Проверить", [], PART_NOTE, True
     elif one:
         verdict, reasons = "Проверить", []
     _found.country, _found.verdict = country, verdict
     stop = verdict == "Подозрительно" and STOP & set(codes)
-    blocks = [TITLES[verdict]] + ([ONE_NOTE] if one else [])
+    blocks = [TITLES[verdict]] + ([note] if note else [])
     ask = []
     if verdict == "Нормально":  # советы «уточните…» - отдельно от того, что в объявлении понятно
         ask = [r for r in reasons if r.lower().startswith("уточн") and not ("зарплат" in r.lower() and PAY.search(ad))
@@ -783,7 +792,8 @@ def check_ad(ad):
         blocks.append(UNCONFIRMED)
     if agency and country in registry.AUTO:
         blocks.append(registry_report(agency, [country], brief=verdict == "Нормально", agency=unknown))
-    blocks.append((TO_DO + "\n" if verdict == "Подозрительно" else "") + (ADVICE_STOP if stop else ADVICE_NOBODY if verdict == "Нормально" and not agency else ADVICE[verdict]))
+    if not unfinished:  # спрашивать работодателя пока не о чем, сначала нужно дочитать объявление
+        blocks.append((TO_DO + "\n" if verdict == "Подозрительно" else "") + (ADVICE_STOP if stop else ADVICE_NOBODY if verdict == "Нормально" and not agency else ADVICE[verdict]))
     return "\n\n".join(blocks)
 
 
@@ -860,11 +870,18 @@ PHOTO = "Прочитал на фото\n«{text}»"
 ALBUM = "Прочитал {n} фото как одно объявление. Если это разные вакансии, пришлите их по одной.\n«{text}»"
 ALBUM_NOTES = {  # что не так с отдельными фото альбома, {n} - их номера
     "document": "Фото {n} похоже на личный документ. Не присылайте паспорт и карты ни мне, ни незнакомым людям. Удалите его из чата.",
-    "bad": "Фото {n} прочитать не получилось, поэтому проверка неполная. Пришлите его ещё раз или текстом.",
+    "bad": "Фото {n} прочитать не получилось, поэтому проверка неполная. Пришлите все фото ещё раз вместе или вакансию текстом.",
     "empty": "На фото {n} не нашёл текста. Если он там есть, пришлите снимок почётче.",
     "many": "За один раз читаю до 5 фото, остальные не проверил. Лучше пришлите вакансию текстом или ссылкой.",
     "long": "Текста очень много, поэтому проверил только начало. Остальное пришлите отдельно.",
 }
+ONLY_CAPTION = "Фото прочитать не получилось, поэтому ответил только по тексту сообщения. Пришлите фото ещё раз."
+CONTRACT_PHOTO = """Похоже, это договор, а не вакансия. По фото я договоры не проверяю.
+
+Сохраните его в PDF и пришлите мне. На iPhone это умеет приложение «Заметки», на Android «Google Диск», там есть сканирование документов. Перед этим закройте номер паспорта, домашний адрес и свои банковские реквизиты."""
+CONTRACT_PHOTO_OFF = "Похоже, это договор, а не вакансия. Договоры я сейчас не проверяю."
+CONTRACT_ALBUM = "Если среди фото была и вакансия, пришлите её отдельно."
+UNREAD = {"bad", "big", "many", "long"}  # фото без текста сюда не входит: это часто просто картинка к вакансии
 ALBUM_QUIET, ALBUM_WAIT = 2.5, 15  # сколько секунд ждать следующее фото альбома и сколько всего
 MAX_ALBUM, MAX_ALBUM_TEXT = 5, 15000  # сколько фото альбома читаем и сколько букв в них
 NOT_OPENED = "Файлы и видео я не открываю, поэтому ответил только по тексту сообщения."
@@ -976,7 +993,7 @@ def reply_to_photos(photos, caption, chat_id):
     if in_trouble(caption):  # помощь важнее картинки и лимита
         return (talk_tj if tajik else talk)(caption, chat_id), MAIN_TJ if tajik else MAIN
     extra = ["many"] if len(photos) > MAX_ALBUM else []
-    photos = photos[:MAX_ALBUM]
+    photos, words = photos[:MAX_ALBUM], tj if tajik else sys.modules[__name__]
     if not all([allowed(chat_id) for _ in photos]):  # каждое фото - отдельный запрос к модели
         return (tj.TOO_MANY, MAIN_TJ) if tajik else (TOO_MANY, MAIN)
     telegram("sendChatAction", chat_id=chat_id, action="typing")
@@ -985,13 +1002,19 @@ def reply_to_photos(photos, caption, chat_id):
     if not texts:
         code = next(c for c in ("document", "bad", "big", "empty") if c in [code for _, code in read])
         if len(caption) > 20 and code != "document":  # картинка могла быть просто украшением к тексту
+            _found.partial = code != "empty"
             answer, _ = answer_text(caption, chat_id, tajik)
-            return answer, MAIN_TJ if tajik else MAIN
+            return (words.ONLY_CAPTION + "\n\n" if partial() else "") + answer, MAIN_TJ if tajik else MAIN
         return (tj.PHOTO_ERRORS if tajik else PHOTO_ERRORS)[code], MAIN_TJ if tajik else MAIN
     text = "\n\n".join(texts)
+    if simple.contract(text):  # иначе бот оценил бы договор как вакансию и пропустил опасные условия
+        words = tj if tajik or is_tajik(text) else words
+        answer = [words.CONTRACT_PHOTO if pdf_ready() else words.CONTRACT_PHOTO_OFF] + ([words.CONTRACT_ALBUM] if len(photos) > 1 else [])
+        return "\n\n".join(answer), MAIN_TJ if words is tj else MAIN
     extra += ["long"] if len(text) > MAX_ALBUM_TEXT else []
     text = text[:MAX_ALBUM_TEXT]
     tajik = tajik or is_tajik(text)
+    _found.partial = bool(UNREAD & {*extra, *(code for _, code in read)})
     full = (caption + "\n\n" if caption else "") + text
     if links.find_link(caption):
         answer, full = answer_text(full, chat_id, tajik)
@@ -1015,7 +1038,7 @@ COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда 
 # Вторая отвечает, если первая не справилась. Лёгкая gemini-3.5-flash-lite тут не подходит: 25.12.2026 она трижды не заметила плату посреднику
 CONTRACT_MODELS = ("google/gemini-3.7-flash", "google/gemini-3.6-flash")
 FOR_CONTRACT = {"provider": PRIVATE, "reasoning": {"effort": "low"}}
-PDF_HINT = """Ещё я читаю договоры. Пришлите договор в PDF, и я поищу в нём опасные условия и сравню его с вакансией. Для этого последнюю вакансию я помню 7 дней."""
+PDF_HINT = """Ещё я читаю договоры. Пришлите договор в PDF, и я поищу в нём опасные условия и сравню его с вакансией. Для этого последнюю вакансию я помню 7 дней. Перед отправкой закройте в договоре номер паспорта, домашний адрес и свои банковские реквизиты."""
 READ_CONTRACT = "Выпиши условия из этого файла. Условия в facts напиши по-русски, цитаты в quote оставь на языке договора."
 PDF_WAIT = "Читаю договор, это займёт до минуты."
 PDF_ERRORS = {
@@ -1250,14 +1273,15 @@ def check_ad_tj(ad):
     if verdict == "Проверить" and "МАОШ" not in codes and not PAY.search(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     unknown, alone = verdict != "Подозрительно" and unconfirmed(agency, country, ad), False  # alone - других вопросов нет
+    unfinished = False
     if verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
     elif verdict == "Нормально" and registry_problem(agency, country):
         verdict, codes = "Проверить", [registry_problem(agency, country)]
     elif verdict == "Нормально" and unknown:
         verdict, alone = "Проверить", True
-    elif verdict == "Нормально" and ONE in answer:
-        verdict = "Проверить"
+    elif verdict == "Нормально" and (partial() or ONE in answer):
+        verdict, unfinished = "Проверить", partial()
         codes = None
     if verdict == "Проверить" and codes:  # здесь нужны вопросы работодателю, а не замечания
         codes = [c for c in codes if c in tj.QUESTIONS or c == "НОМ" or c in tj.PROBLEM] or ["КОРФАРМО"]
@@ -1267,7 +1291,7 @@ def check_ad_tj(ad):
     stop = verdict == "Подозрительно" and STOP & set(codes)
     blocks = [tj.TITLES[verdict]]
     if codes is None:
-        blocks.append(tj.ONE_NOTE)
+        blocks.append(tj.PART_NOTE if unfinished else tj.ONE_NOTE)
     elif verdict != "Нормально" and not alone:
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
             "- " + (tj.PROBLEM.get(c) or tj.SIGNS[c][1]) for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
@@ -1277,7 +1301,8 @@ def check_ad_tj(ad):
         blocks.append(tj.UNCONFIRMED)
     if agency and country in registry.AUTO:
         blocks.append(registry_report(agency, [country], tajik=True, brief=verdict == "Нормально", agency=unknown))
-    blocks.append((tj.TO_DO + "\n" if verdict == "Подозрительно" else "") + (tj.ADVICE_STOP if stop else tj.ADVICE_NOBODY if verdict == "Нормально" and not agency else tj.ADVICE[verdict]))
+    if not unfinished:
+        blocks.append((tj.TO_DO + "\n" if verdict == "Подозрительно" else "") + (tj.ADVICE_STOP if stop else tj.ADVICE_NOBODY if verdict == "Нормально" and not agency else tj.ADVICE[verdict]))
     return "\n\n".join(blocks)
 
 
@@ -1675,7 +1700,7 @@ def handle(message):
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
     if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
         text += "\n" + hidden[0]
-    _found.country = _found.verdict = _found.ad = _found.kept = None
+    _found.country = _found.verdict = _found.ad = _found.kept = _found.partial = None
     try:
         if not text.startswith("/"):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget

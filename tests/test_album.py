@@ -22,6 +22,13 @@ bad = []
 FIRST = "Теплица в Норвегии, работа без опыта, зарплата 5000 евро в месяц, жильё и билеты бесплатно, график 5/2"
 SECOND = "Оформление 300 евро, оплата с первой зарплаты. Поможем с рабочей визой за 10 дней, требуется загранпаспорт"
 THIRD = "Набор заканчивается в пятницу. Писать в личные сообщения, компания Nordic Green Test"
+DEAL = """ТРУДОВОЙ ДОГОВОР № 5
+ООО «Пример», именуемое в дальнейшем «Работодатель», и Образцов Далер заключили договор.
+1. Зарплата 2000 евро в месяц, график 5/2, жильё бесплатно.
+2. При увольнении раньше срока работник выплачивает работодателю 1500 евро."""
+DEAL_TJ = """ШАРТНОМАИ МЕҲНАТӢ
+Корфармо: ҶДММ «Намуна». Корманд: Намунаев Далер.
+1. Маош 3000 сомонӣ дар як моҳ. 2. Корманд ӯҳдадор аст, ки қоидаҳоро риоя кунад."""
 sent, prompts, texts, slow = [], [], {}, [0]
 lock = threading.Lock()
 
@@ -118,6 +125,27 @@ def cases(where):
     same("повтор от Telegram", got, [])
     got = deliver(photo(n + 3, 1, "a"), photo(n + 3, 2, "down"), photo(n + 3, 3, "no"))
     same("непрочитанное фото названо", len(got) == 1 and "Фото 2 прочитать не получилось, поэтому проверка неполная" in got[0] and "На фото 3 не нашёл текста" in got[0])
+    same("не всё прочитано, зелёной оценки нет", "🟡" in got[0] and "🟢 Признаков" not in got[0] and bot.PART_NOTE in got[0] and bot.ADVICE["Проверить"] not in got[0])
+    got = deliver(photo(n + 20, 1, "b"), photo(n + 20, 2, "down"))
+    same("не всё прочитано, красная оценка остаётся", len(got) == 1 and "🔴" in got[0] and bot.PART_NOTE not in got[0])
+    got = deliver(photo(n + 21, 1, "a"), photo(n + 21, 2, "no"))
+    same("картинка без текста оценку не меняет", len(got) == 1 and "🟢" in got[0])
+    got = deliver(photo(n + 22, 1, "down", None, caption=FIRST))
+    same("подпись есть, фото не прочиталось", len(got) == 1 and got[0].startswith(bot.ONLY_CAPTION) and "🟡" in got[0] and "🟢 Признаков" not in got[0])
+    got = deliver(photo(n + 23, 1, "no", None, caption=FIRST))
+    same("подпись и картинка без текста", len(got) == 1 and "🟢" in got[0] and bot.ONLY_CAPTION not in got[0])
+    got = deliver(photo(n + 24, 1, "a", None))
+    same("следующая проверка снова обычная", len(got) == 1 and "🟢" in got[0])
+    texts.update(deal=DEAL, page="5. Работник обязан жить в общежитии.\n6. Подписи сторон", deal_tj=DEAL_TJ)
+    for ready, want in ((True, bot.CONTRACT_PHOTO), (False, bot.CONTRACT_PHOTO_OFF)):
+        real, bot.pdf_ready = bot.pdf_ready, lambda: ready
+        same("договор на фото не оценивается", (deliver(photo(n + 25 + ready, 1, "deal", None)), prompts), ([want], []))
+        bot.pdf_ready = real
+    real, bot.pdf_ready = bot.pdf_ready, lambda: True
+    same("договор на двух фото", (deliver(photo(n + 27, 1, "deal"), photo(n + 27, 2, "page")), prompts), ([bot.CONTRACT_PHOTO + "\n\n" + bot.CONTRACT_ALBUM], []))
+    same("договор на таджикском", (deliver(photo(n + 28, 1, "deal_tj", None)), prompts), ([bot.tj.CONTRACT_PHOTO], []))
+    same("договор не запоминается", bot.recall(n + 27), [])
+    bot.pdf_ready = real
     got = deliver(photo(n + 4, 1, "b"), photo(n + 4, 2, "doc"))
     same("паспорт среди фото", len(got) == 1 and "Фото 2 похоже на личный документ" in got[0] and "🔴" in got[0])
     same("ничего не прочиталось", deliver(photo(n + 5, 1, "no"), photo(n + 5, 2, "down")), [bot.PHOTO_ERRORS["bad"]])
@@ -136,6 +164,8 @@ def cases(where):
     bot.set_lang(n + 13, "tj")
     got = deliver(photo(n + 13, 1, "a"), photo(n + 13, 2, "b"), photo(n + 13, 3, "down"))
     same("ответ на таджикском", len(got) == 1 and got[0].startswith("2 суратро ҳамчун як эълон хондам") and "Сурати 3-ро хонда натавонистам" in got[0])
+    got = deliver(photo(n + 13, 11, "a", "h"), photo(n + 13, 12, "down", "h"))
+    same("не всё прочитано, на таджикском", len(got) == 1 and "🟡" in got[0] and bot.tj.PART_NOTE in got[0] and bot.tj.TITLES["Нормально"] not in got[0])
     texts["six"] = "Шестое фото, его читать не нужно"
     got = deliver(*[photo(n + 14, i, "a" if i < 6 else "six") for i in range(1, 11)])
     same("десять фото, прочитаны первые пять", len(got) == 1 and "Прочитал 5 фото" in got[0] and "читаю до 5 фото, остальные не проверил" in got[0] and "Шестое" not in prompts[0])

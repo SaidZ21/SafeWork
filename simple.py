@@ -254,3 +254,24 @@ def company(text):
         re.search(r"(?i:агентств\w*|агентии?\w*|фирм\w+|компани\w+|ширкат\w*)\s+([А-ЯЁҒӢҚӮҲҶ][\w.-]*(?:\s+[А-ЯЁҒӢҚӮҲҶ][\w.-]*)*)", text)
     about = re.search(r"агентств|агентии|фирм|компани|ширкат|над[её]жн|проверен|верить|боэътимод|бовар|мошенник|\bобман\b|фиреб", text, re.I)
     return found.group(1).strip() if found and about and len(found.group(1)) > 2 else None
+
+
+# Приметы договора. Одного слова «договор» мало, оно есть и в вакансиях, поэтому нужны хотя бы две разные приметы.
+CONTRACT = [re.compile(words, re.I) for words in (
+    r"именуем\w+\s+в\s+дальнейшем|именуем\w+\s+далее|далее\s*[-–—:]?\s*[«\"(]?\s*(?:работник|работодател|сторон|исполнител|заказчик)|zwan\w+\s+dalej|dále\s+jen|nachfolgend|im\s+folgenden|hereinafter|минбаъд|以下简称|이하",
+    r"\b(?:настоящ\w+|данн\w+)\s+(?:трудов\w+\s+)?(?:договор|контракт)|niniejsz\w+\s+umow|tato\s+smlouva|této\s+smlouvy|dieser?\s+(?:arbeits)?vertrag|this\s+(?:employment\s+)?(?:agreement|contract)|шартномаи\s+мазкур|本合同|본\s*계약",
+    r"\b(?:договор|контракт|шартнома\w*(?:\s+меҳнатӣ)?|umowa(?:\s+o\s+prac\w+)?|smlouva|arbeitsvertrag|contract|agreement)\s*(?:№|N[o°.]?\s*\d|nr\.?\s*\w*\d|č\.)",
+    r"предмет\s+договора|права\s+и\s+обязанности|(?:реквизиты|подписи|адреса|ответственность)\s+(?:и\s+\w+\s+)?сторон|стороны\s+(?:договорились|пришли|заключили|обязуются)|заключили\s|расторжени\w+\s+(?:трудового\s+)?(?:договора|контракта)|срок\s+действия\s+(?:договора|контракта)"
+    r"|расторгнуть\s+(?:договор|контракт)|договор\s+действует|кажд\w+\s+(?:из\s+)?сторон|either\s+(?:side|party)|strony\s+zgodnie|ka[żz]d\w+\s+ze\s+stron",
+    r"\b(?:работник|заказчик|исполнитель|гражданин|клиент|employee|worker|pracownik|zleceniobiorca|arbeitnehmer|zaměstnanec|корманд)\s*:\s*(?:[a-zа-яё]|_)|\(zleceniobiorc\w+\)",
+    # заголовок отдельной строкой большими буквами: «ТРУДОВОЙ ДОГОВОР», «UMOWA ZLECENIE»
+    r"(?m:^\W*)(?-i:(?:[А-ЯЁ]+ ){0,2}(?:ДОГОВОР|КОНТРАКТ|ШАРТНОМА[А-ЯҒӢҚӮҲҶ]*)|UMOWA|SMLOUVA|(?:[A-Z]+ ){0,2}(?:CONTRACT|AGREEMENT))(?-i:(?: [А-ЯЁҒӢҚӮҲҶA-ZĄĆĘŁŃÓŚŹŻ/]+){0,5})\W*(?m:$)",
+    r"\bработник\s+(?:обяз|имеет\s+право|вправе|выплачивает|возмещает|принимается|не\s+имеет\s+права|принимает\s+на\s+себя|соглас)|pracownik\s+(?:zobowi|zwraca|ma\s+obowi)|zaměstnanec\s+(?:se\s+zavaz|je\s+povinen)|der\s+arbeitnehmer|(?:the\s+)?employee\s+(?:shall|agrees|must|will)|корманд\s+(?:ӯҳдадор|уҳдадор|вазифадор|бояд)|乙方|근로자",
+    r"\bработодатель\s+(?:обяз|имеет\s+право|вправе|может\s+измен|удержива|принимает)|pracodawca\s+(?:zobowi|mo[żz]e|ma\s+prawo)|zaměstnavatel\s+(?:se\s+zavaz|je\s+povinen|může)|der\s+arbeitgeber|(?:the\s+)?employer\s+(?:shall|agrees|may|will)|корфармо\s+(?:ӯҳдадор|уҳдадор|ҳуқуқ|метавонад)|甲方|사용자",
+    r"трудовой\s+договор\s*(?:\n|$|между|г\.|от)|umowa\s+o\s+prac\w+\s+(?:zawarta|między|na\s+czas)|zawarta\s+(?:w\s+)?dni|pracovní\s+smlouva|\barbeitsvertrag\b|employment\s+(?:contract|agreement)|contract\s+of\s+employment|шартномаи\s+меҳнатӣ|劳动合同|근로계약서",
+)]
+
+
+def contract(text):
+    """Похоже ли на договор, а не на вакансию."""
+    return sum(bool(words.search(text)) for words in CONTRACT) >= 2
