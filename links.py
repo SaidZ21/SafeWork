@@ -61,6 +61,15 @@ def several(text):
     return len({m.rstrip(".,;:!?)]}'").lower().split("://")[-1].removeprefix("www.") for m in LINK.findall(text) if not PROMO.search(m)}) > 1
 
 
+def is_page(link):
+    """Ссылка на отдельную страницу, где может быть вакансия, а не на сайт целиком и не на чей-то аккаунт."""
+    parts = urlsplit(link)
+    host, path = (parts.hostname or "").lower().removeprefix("www."), [p for p in parts.path.split("/") if p]
+    if host in ("t.me", "telegram.me"):
+        return len(path) > 1 and path[-1].isdigit()
+    return bool(path or parts.query) and not any(host == h or host.endswith("." + h) for h in ("instagram.com", "facebook.com", "wa.me", "whatsapp.com", "tiktok.com"))
+
+
 def safe_address(host, port):
     """Проверенный внешний адрес сайта. Если хоть один адрес внутренний, сайт не открываем."""
     try:

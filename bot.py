@@ -210,6 +210,7 @@ LAW_SOURCE = "Источник {source}, сверено {date}."
 LAW_OLD = "Правила для этой страны я давно не сверял. Проверьте сами на {source}"
 CONTACTS = "Сверка контактов"
 CONTACT = {
+    "fake": "{name} сама назвала контакт {host} мошенническим. Не пишите туда, не отправляйте документы и деньги. Настоящий сайт {name} - {site}",
     "like": "Адрес {host} похож на настоящий, но не совпадает с ним. Не отправляйте туда документы и деньги. Настоящий сайт {name} - {site}",
     "other": "Адреса {host} нет среди адресов, которые публикует {name}. Напишите фирме через её настоящий сайт {site} и спросите, её ли это вакансия",
     "own": "Адрес {host} принадлежит {name}. Кто на самом деле вам пишет, это не доказывает. Заявку подавайте сами на {site}",
@@ -816,7 +817,7 @@ _checked = {}
 _checked_lock = threading.Lock()
 ONE = "\nБЕЗ ВТОРОЙ ПРОВЕРКИ"  # пометка к ответу: «Нормально» сказала одна запасная модель, проверить её было некому
 ONE_NOTE = "Явных признаков обмана не видно, но вторая проверка сейчас недоступна, поэтому оценка неполная. Пришлите объявление ещё раз через час."
-PART_NOTE = "В том, что я прочитал, признаков обмана не видно. Но прочитал я не всё, поэтому 🟢 не ставлю."
+PART_NOTE = "В том, что я прочитал, признаков обмана не видно. Но прочитал я не всё, поэтому зелёную оценку не ставлю."
 
 
 def partial():
@@ -827,12 +828,19 @@ def partial():
 def danger(ad, texts):
     """(фраза из объявления, что про неё спросить, совет) или None. Модель может пропустить опасное, поэтому перед 🟢 объявление проверяет и код.
     Вычет из зарплаты бывает и у честных фирм, он зелёному не мешает."""
-    for code, part in simple.signs(ad):
-        if code != "вычет":
-            quote = texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", ""))
-            return (quote, texts.ASK_MONEY) if code == "деньги" else (quote + " " + texts.CAREFUL[code], None)
+    found = [(code, texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", ""))) for code, part in simple.signs(ad) if code != "вычет"][:3]
+    if found:  # опасностей может быть несколько, вторая не должна потеряться за первой
+        money = any(code == "деньги" for code, _ in found)
+        return "\n\n".join(quote if code == "деньги" else quote + " " + texts.CAREFUL[code] for code, quote in found), texts.ASK_MONEY if money else None
     part = simple.unclear_sum(ad)
     return (texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", "")), texts.ASK_MONEY) if part else None
+
+
+def not_green(ad, agency, country, rule, who, unknown, found, one):
+    """Почему 🟢 ставить нельзя, хотя модель сказала «Нормально», или None. Один порядок для русского и таджикского ответа."""
+    return next((why for why, true in (
+        ("опасное", found), ("правило", rules.stricter(rule) or contacts.stricter(who)), ("почта", free_mail(ad) and not contacts.agent_mail(ad)),
+        ("реестр", registry_problem(agency, country, ad)), ("агентство", unknown), ("часть", partial()), ("одна модель", one)) if true), None)
 
 
 def fit(ad, texts):
@@ -859,10 +867,10 @@ def contact(found, tajik=False):
     if not found:
         return []
     texts, book = tj if tajik else sys.modules[__name__], contacts.BOOK
-    if not contacts.fresh():
+    if not contacts.fresh() and found[0][1] != "fake":
         return [texts.CONTACTS + "\n- " + texts.LAW_OLD.format(source=book["source"])]
     lines = ["- " + texts.CONTACT[what].format(host=host, name=f["name"], site=f["site"]) + ". " +
-             texts.LAW_SOURCE.format(source=f["site"] if what == "agent" else "gov.uk", date=".".join(reversed(book["checked"].split("-")))) for f, what, host in found]
+             texts.LAW_SOURCE.format(source=f["site"] if what in ("agent", "fake") else "gov.uk", date=".".join(reversed(book["checked"].split("-")))) for f, what, host in found]
     return [texts.CONTACTS + "\n" + "\n".join(lines)]
 
 
@@ -962,26 +970,24 @@ def check_ad(ad, site=None):
     note, unfinished = ONE_NOTE if one else None, False
     found = danger(ad, sys.modules[__name__]) if verdict != "Подозрительно" else None
     rule, who = rules.find(ad, country), contacts.find(ad, country, site)
-    if found and verdict == "Проверить":  # модель спросила о другом, а опасную фразу не назвала
+    caught = contacts.accused(who, ad)
+    if caught and verdict != "Подозрительно":
+        verdict, reasons, note, unknown = "Подозрительно", [], found[0] if found else None, False
+    elif found and verdict == "Проверить":  # модель спросила о другом, а опасную фразу не назвала
         note, reasons = found[0], list(dict.fromkeys(([found[1]] if found[1] else []) + reasons))
-    elif found:
-        verdict, note, reasons = "Проверить", found[0], [found[1]] if found[1] else []
-    elif verdict == "Нормально" and (rules.stricter(rule) or contacts.stricter(who)):
+    why = not_green(ad, agency, country, rule, who, unknown, found, one) if verdict == "Нормально" else None
+    if why:
         verdict, reasons = "Проверить", []
-    elif verdict == "Нормально" and free_mail(ad):
-        verdict = "Проверить"
+    if why == "опасное":
+        note, reasons = found[0], [found[1]] if found[1] else []
+    elif why == "почта":
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
-    elif verdict == "Нормально" and registry_problem(agency, country, ad):
-        verdict = "Проверить"
+    elif why == "реестр":
         reasons = [PROBLEM[registry_problem(agency, country, ad)]]
-    elif verdict == "Нормально" and unknown:
-        verdict, reasons = "Проверить", []
-    elif verdict == "Нормально" and partial():
-        verdict, reasons, note, unfinished = "Проверить", [], PART_NOTE, True
-    elif one:
-        verdict, reasons = "Проверить", []
+    elif why == "часть":
+        note, unfinished = PART_NOTE, True
     _found.country, _found.verdict = country, verdict
-    stop = verdict == "Подозрительно" and STOP & set(codes)
+    stop = caught or (verdict == "Подозрительно" and STOP & set(codes))
     papers = fit(ad, sys.modules[__name__]) if verdict != "Подозрительно" else []
     if papers:  # точный список документов вместо общего совета их уточнить
         reasons = [r for r in reasons if not (r.lower().startswith("уточн") and "документ" in r.lower())]
@@ -1052,20 +1058,24 @@ def answer_text(text, chat_id, tajik=False):
         host, page = open_link(link)
     except links.LinkError as e:
         site = (links.urlsplit(link).hostname or "").removeprefix("www.")
-        failed = "\n\n".join(contact(contacts.find("", None, site), tajik) + [(tj.LINK_ERRORS if tajik else LINK_ERRORS)[e.code]])
+        failed = (tj.LINK_ERRORS if tajik else LINK_ERRORS)[e.code]
         if e.code == "bad" and not re.search(r"https?://|www\.", text, re.I):  # «Dr.Web/касса» - это не ссылка
             return (talk_tj if tajik else talk)(text, chat_id), text
         if looks_like_ad(links.note(text)):  # страница закрыта, но условия есть в самом сообщении
-            return (check_ad_tj if tajik else check_ad)(text, site), text
+            page = links.is_page(link)  # на странице вакансии могли просить деньги
+            _found.partial = page or partial()
+            return (failed + "\n\n" if page else "") + (check_ad_tj if tajik else check_ad)(text, site), text
         if own_words(text):
             return failed + "\n\n" + (talk_tj if tajik else talk)(own_words(text), chat_id), text
-        return failed, text
+        return "\n\n".join(contact(contacts.find(text, None, site), tajik) + [failed]), text
     if simple.contract(page):  # по ссылке открылся договор: в нём тоже имя и адрес человека
         texts = tj if tajik else sys.modules[__name__]
         return (texts.CONTRACT_TEXT if pdf_ready() else texts.CONTRACT_PHOTO_OFF), TEXT_HIDDEN
     long = len(page) > links.MAX_TEXT
     if long:
         page, _found.partial = page[:links.MAX_TEXT].strip(), True
+    if links.several(text):  # остальные ссылки не открыты
+        _found.partial = True
     if own_words(text):  # рядом со ссылкой могли написать важное: «с меня просят 200 $ за визу»
         page += "\n\nТекст сообщения, в котором прислали ссылку:\n" + own_words(text)
     known = any(host == h or host.endswith("." + h) for h in KNOWN_SITES)
@@ -1236,9 +1246,9 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
     if not texts:
         code = next(c for c in ("document", "bad", "big", "blur", "empty") if c in [code for _, code in read])
         if len(caption) > 20 and code != "document":  # картинка могла быть просто украшением к тексту
-            _found.partial = code != "empty"
+            _found.partial = unread = code != "empty"
             answer, _ = answer_text(caption, chat_id, tajik)
-            return (words.ONLY_CAPTION + "\n\n" if partial() else "") + answer, MAIN_TJ if tajik else MAIN
+            return (words.ONLY_CAPTION + "\n\n" if unread else "") + answer, MAIN_TJ if tajik else MAIN
         return (tj.PHOTO_ERRORS if tajik else PHOTO_ERRORS)[code], MAIN_TJ if tajik else MAIN
     text = "\n\n".join(texts)
     if simple.contract(text):  # иначе бот оценил бы договор как вакансию и пропустил опасные условия
@@ -1572,25 +1582,22 @@ def check_ad_tj(ad, site=None):
     unfinished = False
     found = danger(ad, tj) if verdict != "Подозрительно" else None
     rule, who = rules.find(ad, country), contacts.find(ad, country, site)
-    if found and verdict == "Нормально":
-        verdict, alone = "Проверить", True
-    elif verdict == "Нормально" and (rules.stricter(rule) or contacts.stricter(who)):
-        verdict, alone = "Проверить", True
-    elif verdict == "Нормально" and free_mail(ad):
-        verdict, codes = "Проверить", ["НОМ"]
-    elif verdict == "Нормально" and registry_problem(agency, country, ad):
-        verdict, codes = "Проверить", [registry_problem(agency, country, ad)]
-    elif verdict == "Нормально" and unknown:
-        verdict, alone = "Проверить", True
-    elif verdict == "Нормально" and (partial() or ONE in answer):
-        verdict, unfinished = "Проверить", partial()
-        codes = None
+    caught = contacts.accused(who, ad)
+    if caught and verdict != "Подозрительно":
+        verdict, alone, unknown = "Подозрительно", True, False
+    why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if verdict == "Нормально" else None
+    if why:
+        verdict, alone = "Проверить", why in ("опасное", "правило", "агентство")
+    if why in ("почта", "реестр"):
+        codes = ["НОМ"] if why == "почта" else [registry_problem(agency, country, ad)]
+    elif why in ("часть", "одна модель"):
+        codes, unfinished = None, why == "часть"
     if verdict == "Проверить" and codes:  # здесь нужны вопросы работодателю, а не замечания
         codes = [c for c in codes if c in tj.QUESTIONS or c == "НОМ" or c in tj.PROBLEM] or ["КОРФАРМО"]
     if verdict == "Подозрительно":  # вопросы работодателю - не причины, их показываем, только если больше нечего
         codes = [c for c in codes if c not in tj.QUESTIONS] or codes
     _found.country, _found.verdict = country, verdict
-    stop = verdict == "Подозрительно" and STOP & set(codes)
+    stop = caught or (verdict == "Подозрительно" and STOP & set(codes))
     blocks = [tj.TITLES[verdict]] + (not_checked(agency, country, ad, tajik=True) if verdict == "Нормально" else [])
     if verdict != "Подозрительно":
         blocks += fit(ad, tj)
@@ -1885,12 +1892,13 @@ def check_by_words(ad, tajik, site=None):
     found = simple.signs(ad)
     country = simple.country(ad)
     who = contacts.find(ad, country, site)
-    if found or who:
+    rule = rules.find(ad, country)
+    if found or who or rule:
         _found.country = country
     if not found:
-        return "\n\n".join([*contact(who, tajik), texts.NOT_CHECKED + " " + texts.URGENT])
+        return "\n\n".join([*contact(who, tajik), *law(rule, tajik), texts.NOT_CHECKED + " " + texts.URGENT])
     notes = [texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", "")) + " " + texts.CAREFUL[code] for code, part in found[:3]]
-    return "\n\n".join([texts.ATTENTION + "\n" + notes[0], *notes[1:], *contact(who, tajik), *law(rules.find(ad, country), tajik), texts.BY_WORDS])
+    return "\n\n".join([texts.ATTENTION + "\n" + notes[0], *notes[1:], *contact(who, tajik), *law(rule, tajik), texts.BY_WORDS])
 
 
 def start(tajik):

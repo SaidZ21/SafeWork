@@ -5,6 +5,9 @@
 """
 import json
 import re
+from datetime import date
+
+import simple
 
 KINDS = ("ТРУДОВОЙ", "УСЛУГИ", "ПОСРЕДНИК", "ВАКАНСИЯ", "ЛИЧНЫЙ", "ДРУГОЕ", "ПУСТО")
 CONTRACTS = KINDS[:3]
@@ -203,7 +206,27 @@ def parse(answer, hide=lambda text: text):
         data["other"] = others(raw["other"], data["risks"], hide)
     except (KeyError, TypeError, ValueError) as e:
         raise e if isinstance(e, Unclear) else Unclear("не все условия") from None
+    data["risks"] += unmarked(data)
     return data
+
+
+PENALTY = re.compile(r"(?:штраф|неусто[йе]к)\w*|(?:работник|вы)\s+(?:должен|должны|обязан\w*|плат\w+|выплач\w+|возмеща\w+)[^.;]{0,40}\d", re.I)
+NO_PENALTY = re.compile(r"\bбез\s+(?:\w+\s+)?(?:штраф|неусто)|(?:штраф|неусто)\w*\s+(?:нет\b|не\s)|\bне\s+(?:плат|взима|предусм)|работодатель\s+(?:плат|выплач|возмеща)", re.I)
+
+
+def unmarked(data):
+    """Опасное, которое модель выписала в условия, но не отметила: плата за работу, штраф за уход, паспорт у фирмы. Это пересказ, а не цитата (told)."""
+    known, out = {r["code"] for r in data["risks"]}, []
+    for name, fact in data["facts"].items():
+        if not fact:
+            continue
+        text = fact["text"]
+        for code, true in (("ПЛАТА", simple.job_fee(text)), ("ПАСПОРТ", simple.keeps_passport(text)),
+                           ("ШТРАФ", name == "УВОЛЬНЕНИЕ" and PENALTY.search(text) and not NO_PENALTY.search(text))):
+            if true and code not in known:
+                known.add(code)
+                out.append({"code": code, "page": fact["page"], "quote": text, "told": True})
+    return out
 
 
 # такого в пояснении к опасному месту быть не может: это или чужая команда из файла, или реклама
@@ -361,8 +384,42 @@ def at_most(text):
     return digits(" ".join(re.findall(r"(?:\bдо|\bup\s+to|\bне\s+более)\s+[$€£]?\s?(\d[\d \u00a0\u202f.,]*)", text, re.I)))
 
 
+LENGTH = re.compile(r"(\d+(?:[.,]\d+)?|полгода|(?<!\w)год(?!\w))\s*(?:-?\s*(лет|год\w*|мес\w*|недел\w*|дн\w+|ден\w*))?", re.I)
+ENDLESS = re.compile(r"бессроч|неопредел[её]нн|постоянн|без\s+срока", re.I)
+
+
+def length(text):
+    """Срок в днях: «год», «12 месяцев» и «1 год» - одно и то же."""
+    out = {"всегда"} if ENDLESS.search(text) else set()
+    days = []
+    for d, m, y in re.findall(r"\b(\d{1,2})\.(\d{1,2})\.(20\d\d)\b", text):
+        try:
+            days.append(date(int(y), int(m), int(d)))
+        except ValueError:
+            continue
+    if len(days) == 2 and days[0] < days[1]:
+        out.add((days[1] - days[0]).days + 1)
+    for n, unit in LENGTH.findall(re.sub(r"\d{1,2}\.\d{1,2}\.\d{2,4}|\b20\d\d\b", " ", text)):
+        word = n.lower()
+        if word == "полгода" or word == "год":
+            out.add(180 if word == "полгода" else 360)
+        elif unit:
+            out.add(round(float(n.replace(",", ".")) * {"л": 360, "г": 360, "м": 30, "н": 7, "д": 1}[unit[0].lower()]))
+    return out
+
+
+PAID_BY = {"фирма": r"бесплатн|за\s+(?:наш\s+)?сч[её]т\s+(?:работодател|компани|фирм|заказчик)|(?:оплачива|оплат|покрыва|возмеща|компенсиру|плат)\w*\s+(?:работодател|компани|фирм)|(?:работодател|компани|фирм)\w*\s+(?:\w+\s+)?(?:оплач|оплат|покры|возмещ|компенс|плат)",
+           "человек": r"за\s+(?:свой|собственн\w+)\s+сч[её]т|за\s+сч[её]т\s+(?:работник|сотрудник|соискател)|самостоятельно|\bсам(?:и|остоятельно)?\b|(?:оплачива|оплат|покрыва|возмеща|плат)\w*\s+(?:работник|сотрудник|соискател|исполнител)|(?:работник|сотрудник|соискател|исполнител)\w*\s+(?:\w+\s+)?(?:оплач|оплат|покры|возмещ|плат)|удерж|вычит|вычет|из\s+зарплат"}
+
+
+def who_pays(text):
+    """Кто платит за жильё или дорогу. Названная сумма без слов о фирме значит, что платит человек."""
+    found = look(PAID_BY, text)
+    return found or ({"человек"} if currency(text) and digits(text) - {"0"} else set())
+
+
 def agree(name, ad, fact):
-    """Можно ли верить модели, что зарплата или часы совпадают. При любом сомнении бот показывает оба условия.
+    """Можно ли верить модели, что условия совпадают. При любом сомнении бот показывает оба условия.
 
     2000 € на руки и 2000 € до налогов - это разные деньги, как и 2000 € в неделю и в месяц."""
     if name == "ЧАСЫ":  # договор может быть подробнее вакансии, но обещанные числа в нём должны быть
@@ -371,6 +428,14 @@ def agree(name, ad, fact):
         if any(not period <= per(fact).get(n, period) for n, period in per(ad).items()):
             return False
         return digits(only_hours(ad)) <= digits(only_hours(fact))
+    if name == "СРОК":  # «год» и «с 1.4.2027 по 31.3.2028» - одно и то же, на несколько дней не смотрим
+        near = [{x if isinstance(x, str) else round(x / 30) or x for x in length(text)} for text in (ad, fact)]
+        return near[0] == near[1]
+    if name in ("ЖИЛЬЁ", "ДОРОГА"):
+        paid, real = who_pays(ad), who_pays(fact)
+        if not (paid == real or (not paid and real == {"фирма"})):
+            return False
+        return not (currency(ad) and currency(fact)) or digits(ad) == digits(fact)
     if name != "ЗАРПЛАТА":
         return True
     ad, fact = (re.sub(r"\d+(?:-?го)? числ\w*", "", text) for text in (ad, fact))  # день выплаты - не деньги
@@ -455,7 +520,7 @@ def report(data, words=WORDS, found=(), compared=None):
 
     def risk(r):
         where = f" ({words['page'].format(r['page'])})" if r["page"] else ""
-        line, note = f"- {words['codes'][r['code']]} «{r['quote']}»{where}", law.get("УХОД" if r["code"] == "ШТРАФ" else r["code"])
+        line, note = f"- {words['codes'][r['code']]} " + (capital(r['quote']) if r.get("told") else f"«{r['quote']}»") + where, law.get("УХОД" if r["code"] == "ШТРАФ" else r["code"])
         if not note or note in told:  # одну и ту же статью дважды не показываем
             return line
         told.add(note)

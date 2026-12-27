@@ -1,8 +1,9 @@
 """Сверка контактов: та ли почта и тот ли сайт у фирмы, которую называет объявление.
 
 Реестр подтверждает, что фирма есть, но не что пишет именно она. Поэтому почта и ссылки из объявления сверяются
-с адресами, которые фирма сама публикует (data/contacts.json). Модели ИИ в этом не участвуют. Чужой адрес не доказывает
-обман, поэтому сверка может только убрать 🟢. Совпадение тоже не доказывает, кто пишет: адрес отправителя подделывают.
+с адресами, которые фирма сама публикует (data/contacts.json). Модели ИИ в этом не участвуют. Незнакомый адрес не доказывает
+обман, поэтому он только убирает 🟢. Адрес, который сама фирма назвала мошенническим, сразу даёт 🔴.
+Совпадение с настоящим адресом не доказывает, кто пишет: адрес отправителя подделывают.
 """
 import json
 import re
@@ -62,19 +63,47 @@ def like(host, firm):
     return False
 
 
+def exact(ad, words, start):
+    """Стоит ли в объявлении ровно этот адрес или аккаунт, а не похожий на него."""
+    return next((w for w in words if re.search(rf"(?<![\w.+-]){start}{re.escape(w)}(?![\w-]|\.\w)", ad, re.I)), None)
+
+
+def agent_mail(ad):
+    """Почта на бесплатном сервисе, которую фирма сама называет почтой своего агента."""
+    return any(exact(ad, f.get("agent_mail", ()), "") for f in BOOK["firms"])
+
+
+# сам пост предупреждает об этих адресах, а не зовёт по ним писать
+WARNS = re.compile(r"остерег|мошенни|поддельн|фейк|лже|не\s+(?:пишите|отвечайте|верьте|переходите)|қаллоб|фиребгар|\bscam|\bfake|\bbeware", re.I)
+
+
+def accused(found, ad):
+    """В объявлении просят писать на адрес, который фирма сама назвала мошенническим."""
+    return any(what == "fake" for _, what, _ in found) and not WARNS.search(ad)
+
+
 def fresh(today=None):
     return (today or date.today()) <= date.fromisoformat(BOOK["checked"]) + timedelta(days=BOOK["days"])
 
 
 def find(ad, country, site=None):
-    """[(фирма, что нашли, адрес)]. Что нашли: own - её адрес, agent - её агент, like - похож на её адрес, other - адреса нет в нашем списке,
+    """[(фирма, что нашли, адрес)]. Что нашли: fake - фирма сама назвала этот адрес мошенническим, own - её адрес, agent - её агент, like - похож на её адрес, other - адреса нет в нашем списке,
     none - почты и ссылок в объявлении нет. site - сайт, который человек прислал ссылкой."""
     seen, found = ([site] if site else []) + hosts(ad), []
+    for f in BOOK["firms"]:  # о таких адресах говорим в любом случае, даже если страна не названа
+        bad = next((h for h in seen if under(h, f.get("fake", ()))), None) or exact(ad, f.get("fake_mail", ()), "") or exact(ad, f.get("fake_telegram", ()), r"(?:@|(?:t|telegram)\.me/)")
+        if bad:
+            return [(f, "fake", bad if "." in bad else "@" + bad)]
     words = ADDRESS.sub(" ", ad)
     named, rare = [f for f in BOOK["firms"] if f["words"].search(words)], [f for f in BOOK["firms"] if not f.get("common")]
     # Concordia и Pro-Force есть и в других странах, а сайт с почти таким же названием, как у остальных, говорит сам за себя
     if (country or simple.country(ad)) != BOOK["country"] and not (site and any(like(site, f) or under(site, f["own"]) for f in named + rare)):
         return []
+    for f in BOOK["firms"]:
+        mail = exact(ad, f.get("agent_mail", ()), "")
+        if mail:  # почта на gmail бывает и у настоящего агента, если её называет сама фирма
+            found.append((f, "agent", mail.rpartition("@")[2]))
+            seen = [h for h in seen if h != found[-1][2]]
     for host in seen:
         if under(host, BOOK["state"]) or under(host, SHARED):
             continue
@@ -86,8 +115,8 @@ def find(ad, country, site=None):
         if firm:
             found.append((firm, what, host))
     found += [(f, "none", None) for f in named if not any(f is x for x, _, _ in found)]
-    return sorted(found, key=lambda x: ("like", "other", "agent", "own", "none").index(x[1]))[:2]
+    return sorted(found, key=lambda x: ("fake", "like", "other", "agent", "own", "none").index(x[1]))[:2]
 
 
 def stricter(found):
-    return fresh() and any(what in ("like", "other") for _, what, _ in found)
+    return any(what == "fake" or (what in ("like", "other") and fresh()) for _, what, _ in found)

@@ -26,8 +26,8 @@ CASES = (  # (объявление, что должна сказать свер�
     ("Concordia, агент agroexchange.com.ua", ["agent"], False),
     ("RE Recruitment, KATE@REREcruitment.com", ["own"], False),
     # похожие
-    ("Оператор Fruitful Jobs, info@fruitfulljobs.com", ["like"], True),
-    ("Пишите на info@fruitfulljobs.com", ["like"], True),
+    ("Оператор Fruitful Jobs, info@fruitfuljob.com", ["like"], True),
+    ("Пишите на info@fruitfullyjobs.com", ["like"], True),
     ("Fruitful Jobs, [почта на fruitful-jobs.org]", ["like"], True),
     ("Fruitful Jobs, info@fruitfuljоbs.com", ["like"], True),  # русская «о»
     ("Fruitful Jobs, https://fruitfuljobs.com.visa-uk.site/apply", ["like"], True),
@@ -71,10 +71,22 @@ def main():
                 check(f"🟢 исчез у «{text}»", answer[0], "🟡")
             check(f"имя ящика не видно в «{text}»", "@" in answer, False)
             check(f"в ответе нет пустых мест для «{text}»", "{" in answer or "None" in answer, False)
+    # адреса и аккаунты, которые фирма сама назвала мошенническими
+    for text in ("Пишите на info@fruitfulljobs.com", "Работа в Англии, info@FruitfulJobs.work", "Анкета https://fruitfuljobs.forms-flow.com/uk", "Ферма, пишите @fruitful_manager", "Запись https://t.me/fruitfuljobsuk",
+                 "Запись t.me/FRUITFULJOBSHR", "osrodek-ru.com@mail.ru", "Виза через info@vfs.global-imigration.com"):
+        for ask, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+            answer = ask("Сбор ягод, 12 фунтов в час. " + text)
+            check(f"🔴 у «{text}»", (answer[0], "fruitfuljobs.com" in answer), ("🔴", True))
+    for text in ("Канал @fruitful_jobs_reviews", "Пишите @manager", "someone@mail.ru", "join_uk_job"):
+        check(f"не тот аккаунт «{text}»", contacts.find("Работа. " + text, None), [])
+    check("предупреждение о мошенниках не обвиняем", bot.check_ad(JOB + "Остерегайтесь мошенников, @join_uk_job и info@fruitfulljobs.com не наши контакты")[0], "🟡")
+    # у настоящего агента Concordia почта на gmail
+    real = JOB + "Concordia, Student Exchange Center, infoexchangecentre@gmail.com"
+    check("почта агента", ([w for _, w, _ in contacts.find(real, "UK")], bot.check_ad(real)[0]), (["agent"], "🟢"))
     # не Великобритания: Concordia и HOPS бывают и в других странах
     check("гостиница Concordia в Польше", contacts.find("Гостиница Concordia, Польша, hotel@concordia-krakow.pl", "PL"), [])
     # человек прислал ссылку: сверяется и сам сайт, даже если страница не открылась
-    check("сайт почти как настоящий", [w for _, w, _ in contacts.find("Работа на ферме", None, "fruitfulljobs.com")], ["like"])
+    check("сайт почти как настоящий", [w for _, w, _ in contacts.find("Работа на ферме", None, "fruitfuljobs.pl")], ["like"])
     check("обычный сайт", contacts.find("Работа на складе", None, "praca-warszawa.pl"), [])
     check("ProForce в другой стране", contacts.find("Склад, США", None, "proforce.com"), [])
 
@@ -84,8 +96,10 @@ def main():
     for lang, texts in ((False, bot), (True, bot.tj)):
         check("страница закрыта", texts.CONTACTS in bot.answer_text("https://fruitfulljobs.com/apply", 1, lang)[0], True)
         check("закрытая страница другой фирмы", texts.CONTACTS in bot.answer_text("https://praca-warszawa.pl/apply", 1, lang)[0], False)
-    bot.open_link = lambda link: ("fruitfulljobs.com", JOB)
-    check("страница открылась", bot.answer_text("https://fruitfulljobs.com/apply", 1)[0].count(bot.TITLES["Проверить"]), 1)
+    bot._found.partial = False
+    for site, title in (("fruitfuljobs.pl", "Проверить"), ("fruitfulljobs.com", "Подозрительно")):
+        bot.open_link = lambda link, site=site: (site, JOB)
+        check(f"страница {site} открылась", bot.answer_text(f"https://{site}/apply", 1)[0].count(bot.TITLES[title]), 1)
     bot.open_link = was
     for piece in ("a.", "a-", "а", "a@", "1.com ", "https://", "a.b-"):
         started = time.time()

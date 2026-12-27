@@ -78,6 +78,16 @@ def is_agency(name, ad):
     return bool(AGENCY_NAME.search(name or "") or (AGENCY_TEXT.search(ad) and not DIRECT.search(ad)))
 
 
+# паспорт остаётся у самого человека: «хранится у вас», «забираете с собой». «У вас забирают паспорт» сюда не входит
+WITH_ME = re.compile(r"\bу\s+(?:вас|тебя|себя|работник\w*|сотрудник\w*|соискател\w*|кандидат\w*|владельц\w*)\b|\bпри\s+(?:себе|вас)\b|\bс\s+собой\b|\bна\s+руках\b"
+                     r"|\bдар\s+дасти\s+(?:шумо|худатон|корманд)|\bwith\s+(?:you|the\s+(?:worker|employee))\b", re.I)
+TAKEN = re.compile(r"\b(?:забира(?!ете|йте|й\b)|забер(?!ите|[её]те)|изыма|изъя|сда[её]|сдать|отда|переда|собира|удержив)\w*|\b(?:take|collect|hand\s+over)", re.I)
+
+
+def own_passport(part):
+    return WITH_ME.search(part) is not None and not TAKEN.search(part)
+
+
 def clause(text, start, end):
     """Фраза объявления вокруг найденного места: её увидит человек."""
     left = max(text.rfind(x, 0, start) + len(x) for x in (". ", "! ", "? ", "\n", ";", ", ") if x in text[:start]) if re.search(r"[.!?,] |[\n;]", text[:start]) else 0
@@ -143,11 +153,12 @@ def job_fee(text):
 
 
 # оригинал паспорта просят отдать человеку, а не посольству: «паспорт сдаёте администратору на хранение»
-GIVE = r"\b(?:отда|сда|переда|оста[вё]|оставл)\w*"
-KEEPER = r"(?:менеджер|администратор|администраци|координатор|куратор|бригадир|прораб|супервайзер|начальств|директор|охран)\w*|на\s+хранени\w*|в\s+залог\w*"
+GIVE = r"\b(?:отда|сда|переда|оста[вё]|остан|оставл|хран|наход|леж)\w*"
+KEEPER = r"(?:менеджер|администратор|администраци|координатор|куратор|бригадир|прораб|супервайзер|начальств|директор|охран|бухгалтер|канцеляри|сейф)\w*|\bотдел\w*\s+кадров|\bкадров\w+\s+отдел\w*|\bнам\b|на\s+хранени\w*|в\s+залог\w*"
 NOT_NO = r"(?:(?!\b(?:не|копи\w*|скан\w*|фото\w*)\b)[^.,;!?\n])"
-KEEP_ID = re.compile(rf"\bоригинал\w*\s+паспорт\w*{NOT_NO}{{0,30}}(?:{GIVE}|хран\w+|забира\w+)|(?:{GIVE}|забира\w+|хран\w+){NOT_NO}{{0,30}}\bоригинал\w*\s+паспорт\w*"
-                     rf"|\bпаспорт\w*{NOT_NO}{{0,30}}{GIVE}{NOT_NO}{{0,25}}(?:{KEEPER})|{GIVE}{NOT_NO}{{0,30}}\bпаспорт\w*{NOT_NO}{{0,25}}(?:{KEEPER})", re.I)
+TAKES = r"\b(?:забира(?:ем|ют|ет|ется|ются)|забер(?:[её]м|ут|[её]т)|изыма\w+|удержива\w+|храним|собира(?:ем|ют|ет))\b(?!\s+(?:вас|тебя|людей|работник|сотрудник|кандидат|из\s+аэропорт|с\s+вокзал))"
+KEEP_ID = re.compile(rf"\b(?:загран)?паспорт\w*{NOT_NO}{{0,30}}{TAKES}|\bоригинал\w*\s+(?:загран)?паспорт\w*{NOT_NO}{{0,30}}(?:{GIVE}|хран\w+|забира\w+)|(?:{GIVE}|забира\w+|хран\w+){NOT_NO}{{0,30}}\bоригинал\w*\s+(?:загран)?паспорт\w*"
+                     rf"|\b(?:загран)?паспорт\w*{NOT_NO}{{0,30}}{GIVE}{NOT_NO}{{0,25}}(?:{KEEPER})|{GIVE}{NOT_NO}{{0,30}}\b(?:загран)?паспорт\w*{NOT_NO}{{0,25}}(?:{KEEPER})|{TAKES}{NOT_NO}{{0,20}}\b(?:загран)?паспорт\w*", re.I)
 VISA_DESK = re.compile(r"посольств|консульств|визов\w+\s+центр|для\s+(?:оформлени|получени|подач|регистраци)|на\s+визу|копи[яюи]|скан|фото", re.I)
 
 
@@ -155,7 +166,7 @@ def keeps_passport(text):
     """Фраза, где паспорт просят отдать менеджеру или на хранение, или None. Паспорт для визы отдают в посольство, это обычное дело."""
     for m in KEEP_ID.finditer(text):
         part = clause(text, m.start(), m.end())
-        if not NO_NEED.search(text[max(0, m.start() - 30):m.start()]) and not VISA_DESK.search(part):
+        if not NO_NEED.search(text[max(0, m.start() - 30):m.start()]) and not VISA_DESK.search(part) and not own_passport(part):
             return part
     return None
 
@@ -246,7 +257,7 @@ def more_signs(text):
         for m in words.finditer(text):
             part = clause(text, m.start(), m.end())
             if NOT_BEFORE.search(text[max(0, m.start() - 30):m.start()]) or NOT_AFTER.search(text[m.end():m.end() + 30]) or FORBID.search(part) or \
-                    (code == "деньги" and THEY_PAY.search(part)) or (code == "паспорт" and VISA_DESK.search(part)):
+                    (code == "деньги" and THEY_PAY.search(part)) or (code == "паспорт" and (VISA_DESK.search(part) or own_passport(part))):
                 continue
             found.append((code, part))
             break
@@ -304,7 +315,7 @@ def signs(text):
         for m in words.finditer(text):
             part = clause(text, m.start(), m.end())
             if NOT_BEFORE.search(text[max(0, m.start() - 30):m.start()]) or NOT_AFTER.search(text[m.end():m.end() + 30]) or \
-                    (code == "деньги" and THEY_PAY.search(part)) or (code == "вычет" and TAX.search(part)):
+                    (code == "деньги" and THEY_PAY.search(part)) or (code == "вычет" and TAX.search(part)) or (code == "паспорт" and own_passport(part)):
                 continue
             found.append((code, part))
             break

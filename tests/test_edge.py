@@ -403,7 +403,7 @@ def photos():
         opened, bot.open_link = bot.open_link, lambda link: ("hh.ru", "Склад в Польше, 5000 злотых в месяц, график 5/2")
         two = "https://hh.ru/vacancy/1 https://hh.ru/vacancy/2"
         check(f"две ссылки, tj={tajik}", (texts.ONLY_FIRST in bot.answer_text(two, 1, tajik)[0], texts.ONLY_FIRST in bot.answer_text("https://hh.ru/vacancy/1 https://www.hh.ru/vacancy/1", 1, tajik)[0]), (True, False))
-        bot.open_link = opened
+        bot.open_link, bot._found.partial = opened, False
     for r in bot.rules.RULES:
         check(f"правило {r['id']} заполнено", (all(r[k] for k in ("country", "ru", "tj", "source", "checked", "days")), r["effect"] in ("yellow", "note"), bool(r["words"] or r.get("on")), ":" in r["ru"] + r["tj"]), (True, True, True, False))
     seasonal = "Сбор клубники в Великобритании, 12 фунтов в час. "
@@ -413,7 +413,8 @@ def photos():
             ("PL", "Склад в Польше, можно по туристической визе", "PL-VISA", "🟡"), ("PL", "Склад в Польше, нужна польская виза", None, "🟢"), ("PL", "Польша, склад, оформим oświadczenie", "PL-OSWIADCZENIE", "🟡"),
             ("PL", "Польша, mile widziane doświadczenie", None, "🟢"), ("PL", "Польша, склад. Комиссия за трудоустройство 10%", "PL-JOB-FEE", "🟡"), ("DE", "Склад в Германии. Комиссия за трудоустройство 500 евро", "DE-JOB-FEE", "🟡"),
             ("PL", "Склад в Польше. За разрешение на работу 300 евро", "PL-PERMIT-FEE", "🟡"), ("AE", "Дубай, официант. Комиссия агентства 300 долларов", "AE-JOB-FEE", "🟡"),
-            ("UK", seasonal + "Пишите @uk_farm_jobs", "UK-MESSENGER", "🟡"), ("UK", seasonal + "Заявка на сайте hopslaboursolutions.com", None, "🟢"), ("UK", "Повар в Лондоне, 14 фунтов в час, пишите @london_job", None, "🟢")):
+            ("UK", seasonal + "Пишите @uk_farm_jobs", "UK-MESSENGER", "🟡"), ("UK", seasonal + "Заявка на сайте hopslaboursolutions.com", None, "🟢"), ("UK", "Повар в Лондоне, 14 фунтов в час, пишите @london_job", None, "🟢"),
+            ("UK", seasonal + "В Telegram и WhatsApp вакансии не предлагаем", None, "🟢"), ("UK", seasonal + "В Telegram никого не набираем, пишите @uk_farm_jobs", "UK-MESSENGER", "🟡")):
         bot.judge = lambda ad, code=code: f"1 | Склад | Нормально | указана зарплата\nАГЕНТСТВО | нет | {code}"
         check(f"правило для «{ad_text}»", (next((r["id"] for r, _ in bot.rules.find(ad_text, code)), None), bot.check_ad(ad_text)[0], bot.check_ad_tj(ad_text)[0]), (want, color, color))
     late = bot.rules.find(seasonal + "Пишите @uk_farm_jobs", "UK", bot.rules.date(2030, 1, 1))
