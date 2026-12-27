@@ -96,6 +96,13 @@ def main():
     for link in ("https://www.fruitfuljobs.com/index", "hopslaboursolutions.com/sws"):
         for lang, texts in ((False, bot), (True, bot.tj)):
             check(f"настоящий сайт {link}", bot.answer_text(link, 1, lang)[0].startswith(texts.OWN_SITE[:12]), True)
+    # на чужой адрес в ответе нельзя случайно нажать, на настоящий можно
+    for text, bad in (("Пишите @fruitful_manager", "@fruitful_manager"), ("Fruitful Jobs, info@fruitfulljobs.com", "fruitfulljobs.com"), ("Concordia, jobs@concordia-uk.com", "concordia-uk.com")):
+        for ask, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+            answer = ask(JOB + text)
+            marks = {(e["type"], answer.encode("utf-16-le")[e["offset"] * 2:(e["offset"] + e["length"]) * 2].decode("utf-16-le")) for e in bot.bold(answer)}
+            check(f"адрес «{bad}» не ссылка, заголовок жирный", ({x for t, x in marks if t == "code"}, ("bold", texts.CONTACTS) in marks), ({bad}, True))
+    bot._found.avoid = None
     # не Великобритания: Concordia и HOPS бывают и в других странах
     check("гостиница Concordia в Польше", contacts.find("Гостиница Concordia, Польша, hotel@concordia-krakow.pl", "PL"), [])
     # человек прислал ссылку: сверяется и сам сайт, даже если страница не открылась

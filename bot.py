@@ -219,6 +219,7 @@ CONTACT = {
     "own": "Адрес {host} принадлежит {name}. Кто на самом деле вам пишет, это не доказывает. Заявку подавайте сами на {site}",
     "agent": "Контакт {host} {name} публикует в списке своих агентов. Кто на самом деле вам пишет, это не доказывает. Сверьте список агентов на {site}",
     "none": "Настоящий сайт {name} - {site}. Откройте его сами и проверьте, есть ли там эта вакансия"}
+BOLD |= {CONTACTS, tj.CONTACTS}
 FIT_ONE, FIT_MANY = "По объявлению нужен такой документ", "По объявлению нужен один из этих документов"
 FIT_END = "Если у вас только таджикский паспорт, эта работа вам не подойдёт."
 QUOTE = "В объявлении написано «{}»."
@@ -870,6 +871,7 @@ def contact(found, tajik=False):
     if not found:
         return []
     texts, book = tj if tajik else sys.modules[__name__], contacts.BOOK
+    _found.avoid = [host for _, what, host in found if what in ("fake", "like", "other")]
     if not contacts.fresh() and found[0][1] != "fake":
         return [texts.CONTACTS + "\n- " + texts.LAW_OLD.format(source=book["source"])]
     lines = ["- " + texts.CONTACT[what].format(host=host, name=f["name"], site=f["site"]) + ". " +
@@ -2007,6 +2009,9 @@ def bold(text):
         if line in BOLD:
             out.append({"type": "bold", "offset": at, "length": size})
         at += size + 1
+    for bad in getattr(_found, "avoid", None) or ():  # чужой адрес показываем так, чтобы на него нельзя было случайно нажать
+        out += [{"type": "code", "offset": len(text[:m.start()].encode("utf-16-le")) // 2, "length": len(bad.encode("utf-16-le")) // 2}
+                for m in re.finditer(rf"(?<![\w@.-]){re.escape(bad)}(?![\w-]|\.\w)", text)]
     return out
 
 
@@ -2086,7 +2091,7 @@ def handle(message):
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
     if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
         text += "\n" + hidden[0]
-    _found.country = _found.verdict = _found.ad = _found.kept = _found.partial = _found.ask = _found.letter = None
+    _found.country = _found.verdict = _found.ad = _found.avoid = _found.kept = _found.partial = _found.ask = _found.letter = None
     try:
         if not text.startswith("/"):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget
