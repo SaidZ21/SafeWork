@@ -209,12 +209,15 @@ IN_CAPTION = "⚠️ В подписи к договору написано «{}
 LAW_SOURCE = "Источник {source}, сверено {date}."
 LAW_OLD = "Правила для этой страны я давно не сверял. Проверьте сами на {source}"
 CONTACTS = "Сверка контактов"
+OWN_SITE = """Это настоящий сайт {name}. Фирма есть в списке операторов на gov.uk, сверено {date}.
+
+Заявку подавайте сами на этом сайте, а не через посредника в переписке. За место в британской сезонной программе платить нельзя. Вы платите только за дорогу и официальные сборы, например за визу."""
 CONTACT = {
     "fake": "{name} сама назвала контакт {host} мошенническим. Не пишите туда, не отправляйте документы и деньги. Настоящий сайт {name} - {site}",
     "like": "Адрес {host} похож на настоящий, но не совпадает с ним. Не отправляйте туда документы и деньги. Настоящий сайт {name} - {site}",
     "other": "Адреса {host} нет среди адресов, которые публикует {name}. Напишите фирме через её настоящий сайт {site} и спросите, её ли это вакансия",
     "own": "Адрес {host} принадлежит {name}. Кто на самом деле вам пишет, это не доказывает. Заявку подавайте сами на {site}",
-    "agent": "Сайт {host} {name} называет среди своих агентов. Кто на самом деле вам пишет, это не доказывает. Сверьте список агентов на {site}",
+    "agent": "Контакт {host} {name} публикует в списке своих агентов. Кто на самом деле вам пишет, это не доказывает. Сверьте список агентов на {site}",
     "none": "Настоящий сайт {name} - {site}. Откройте его сами и проверьте, есть ли там эта вакансия"}
 FIT_ONE, FIT_MANY = "По объявлению нужен такой документ", "По объявлению нужен один из этих документов"
 FIT_END = "Если у вас только таджикский паспорт, эта работа вам не подойдёт."
@@ -530,7 +533,7 @@ def build_prompt(ad, codes=False):
     rules = (HERE / "prompt.md").read_text(encoding="utf-8").rstrip()
     rules = rules.removesuffix("Объявления:").rstrip()
     rules = rules.replace("только 40 строк в указанном формате", "только строки в указанном формате")
-    ad = re.sub(r"</?\s*объявление\s*>", "", hide_personal(ad), flags=re.I)
+    ad = re.sub(r"</?\s*объявление\s*>", "", hide_personal(contacts.vouch(ad)), flags=re.I)
     extra = EXTRA
     if codes:
         extra = extra.replace("ровно две строки", "ровно три строки").replace("\n\nТекст между", EXTRA_CODES + "\n\nТекст между")
@@ -963,13 +966,14 @@ def check_ad(ad, site=None):
         return check_by_words(ad, False, site)
     verdict, reasons, agency, country = parse_answer(answer)
     country = country or new_country(ad)
+    rule, who = rules.find(ad, country), contacts.find(ad, country, site)
+    agency = contacts.legal(agency, who)
     codes = answer_codes(answer, reasons)
     reasons = [r for r in reasons if not CODE.search(r)]
     one = verdict == "Нормально" and ONE in answer
     unknown = verdict != "Подозрительно" and unconfirmed(agency, country, ad)
     note, unfinished = ONE_NOTE if one else None, False
     found = danger(ad, sys.modules[__name__]) if verdict != "Подозрительно" else None
-    rule, who = rules.find(ad, country), contacts.find(ad, country, site)
     caught = contacts.accused(who, ad)
     if caught and verdict != "Подозрительно":
         verdict, reasons, note, unknown = "Подозрительно", [], found[0] if found else None, False
@@ -1054,6 +1058,11 @@ def answer_text(text, chat_id, tajik=False):
     link = links.find_link(text)
     if not link or urgent(text):  # о беде могли написать рядом со ссылкой
         return (talk_tj if tajik else talk)(text, chat_id), text
+    firm = contacts.owner(links.urlsplit(link).hostname)
+    if firm and not looks_like_ad(links.note(text)):  # на настоящем сайте фирмы проверять нечего, а её предупреждения о мошенниках модель приняла бы за обман
+        texts = tj if tajik else sys.modules[__name__]
+        mine = "\n\n" + (talk_tj if tajik else talk)(own_words(text), chat_id) if own_words(text) else ""
+        return texts.OWN_SITE.format(name=firm["name"], date=".".join(reversed(contacts.BOOK["checked"].split("-")))) + mine, text
     try:
         host, page = open_link(link)
     except links.LinkError as e:
@@ -1061,9 +1070,9 @@ def answer_text(text, chat_id, tajik=False):
         failed = (tj.LINK_ERRORS if tajik else LINK_ERRORS)[e.code]
         if e.code == "bad" and not re.search(r"https?://|www\.", text, re.I):  # «Dr.Web/касса» - это не ссылка
             return (talk_tj if tajik else talk)(text, chat_id), text
+        page = links.is_page(link)  # на странице вакансии могли просить деньги
+        _found.partial = page or partial()
         if looks_like_ad(links.note(text)):  # страница закрыта, но условия есть в самом сообщении
-            page = links.is_page(link)  # на странице вакансии могли просить деньги
-            _found.partial = page or partial()
             return (failed + "\n\n" if page else "") + (check_ad_tj if tajik else check_ad)(text, site), text
         if own_words(text):
             return failed + "\n\n" + (talk_tj if tajik else talk)(own_words(text), chat_id), text
@@ -1572,6 +1581,8 @@ def check_ad_tj(ad, site=None):
         return check_by_words(ad, True, site)
     verdict, reasons, agency, country = parse_answer(answer)
     country = country or new_country(ad)
+    rule, who = rules.find(ad, country), contacts.find(ad, country, site)
+    agency = contacts.legal(agency, who)
     codes = answer_codes(answer, reasons)
     reasons = [r for r in reasons if not CODE.search(r)]
     if "КУРЕР" in codes and not re.search(r"крипт|трейд|влож|инвест|сармоя", ad, re.I):
@@ -1581,7 +1592,6 @@ def check_ad_tj(ad, site=None):
     unknown, alone = verdict != "Подозрительно" and unconfirmed(agency, country, ad), False  # alone - других вопросов нет
     unfinished = False
     found = danger(ad, tj) if verdict != "Подозрительно" else None
-    rule, who = rules.find(ad, country), contacts.find(ad, country, site)
     caught = contacts.accused(who, ad)
     if caught and verdict != "Подозрительно":
         verdict, alone, unknown = "Подозрительно", True, False
@@ -1813,11 +1823,18 @@ STORY = re.compile(r"\?|\b(я|мне|меня|мой|моя|мы|нам|нас|�
                    r"|как|сколько|какие|какой|стоит|ман|маро|мо|моро|салом|чанд|чӣ|оё|пардохтам|фиристодам|гирифт\w*|талаб|ё не|хуб аст|дуруст аст|мумкин аст)\b", re.I)
 
 
+TERMS = re.compile(r"\b\d+\s*(?:час|дн|соат|рӯз|hours?|days?)|\b\d/\d\b|\bграфик|\bсмен|\bжиль[её]|\bпитание|\bхобго[ҳх]|\bв\s+час\b|\bв\s+месяц\b|\bдар\s+як\s+(?:соат|мо[ҳх])", re.I)
+# человек пишет о себе или спрашивает
+PERSON = re.compile(r"\?|\b(?:я|мне|меня|мой|моя|мои|моего|мою|брат\w*|сестр\w*|муж\w*|жен[аеу]|сын\w*|друг|подскаж\w*|помоги\w*|обману\w*|ман|маро|моро|бародар\w*|писар\w*|i|my|me)\b", re.I)
+
+
 def looks_like_ad(text):
     """Явное объявление проверяется сразу, без лишнего запроса к модели."""
     listed = len(re.findall(r"[,;\n]", text)) >= 2 or JOB.search(text)
     if 25 <= len(text) < 100 and PAY.search(text) and listed and not STORY.search(text):
         return True  # короткое объявление: «Кассир в Алматы, 250 000 тенге, магазин Magnum»
+    if len(text) >= 60 and listed and PAY.search(text) and TERMS.search(text) and not PERSON.search(text):
+        return True
     return len(text) >= LONG_AD or (len(text) >= 100 and "?" not in text and not re.search(r"\b(?:ман|маро|моро)\b", text, re.I)
                                     and len(set(JOB.findall(text.lower()))) >= 2 and PAY.search(text) is not None)
 

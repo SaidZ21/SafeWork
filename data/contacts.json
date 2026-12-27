@@ -6,13 +6,13 @@
  "state": ["gov.uk", "migration.tj", "mehnat.tj", "infomuhojir.tj", "gov.uz", "migration.uz", "migrant.kg"],
  "firms": [
   {"name": "AGRI-HR", "words": "\\bagri[\\s-]?hr\\b", "site": "agri-hr.com", "own": ["agri-hr.com", "agri-hr.bitrix24.site"], "page": "https://www.agri-hr.com/"},
-  {"name": "Concordia", "common": true, "words": "\\bconcordia\\b|\\bконкорди[яюией]", "site": "concordia.org.uk", "own": ["concordia.org.uk"], "agents": ["cspa.com.ua", "infoworld.com.ua", "agroexchange.com.ua"], "agent_mail": ["k.martynenko@hotmail.com", "infoexchangecentre@gmail.com"], "page": "https://www.concordia.org.uk/seasonal-work/information-for-workers/how-to-apply/"},
+  {"name": "Concordia", "legal": "Concordia (UK) Ltd", "common": true, "words": "\\bconcordia\\b|\\bконкорди[яюией]", "site": "concordia.org.uk", "own": ["concordia.org.uk"], "agents": ["cspa.com.ua", "infoworld.com.ua", "agroexchange.com.ua"], "agent_mail": ["k.martynenko@hotmail.com", "infoexchangecentre@gmail.com"], "page": "https://www.concordia.org.uk/seasonal-work/information-for-workers/how-to-apply/"},
   {"name": "Fruitful Jobs", "words": "\\bfruitful\\b", "site": "fruitfuljobs.com", "own": ["fruitfuljobs.com"],
    "fake": ["fruitfulljobs.com", "fruitfulljobs.co", "fruitfuljobs.work", "fruitfuljobs.wo", "fruitfuljobs.forms-flow.com", "fruitfuljobs.registration-form.org", "fruitfuljobs.online-form.work", "gov-immigration.com", "vfs.global-imigration.com"],
    "fake_mail": ["osrodek-ru.com@mail.ru"],
    "fake_telegram": ["fruitful_manager", "join_uk_job", "fruitfuljobs_manager", "fruitfulljobs", "fruitfuljobsuk", "fruit_ful_jobs", "fruitfuljobshr", "fruitful_jobs"],
    "fake_page": "https://www.fruitfuljobs.com/index", "page": "https://www.fruitfuljobs.com/seasonal-worker-scheme"},
-  {"name": "HOPS", "words": "\\bhops\\b", "site": "hopslaboursolutions.com", "own": ["hopslaboursolutions.com", "hopsls.com"], "page": "https://www.hopslaboursolutions.com/sws"},
+  {"name": "HOPS", "legal": "HOPS Labour Solutions Ltd", "words": "\\bhops\\b", "site": "hopslaboursolutions.com", "own": ["hopslaboursolutions.com", "hopsls.com"], "page": "https://www.hopslaboursolutions.com/sws"},
   {"name": "Pro-Force", "common": true, "words": "\\bpro[\\s-]?force\\b", "site": "pro-force.co.uk", "own": ["pro-force.co.uk"], "page": "https://www.pro-force.co.uk/support/visa-information"},
   {"name": "RE Recruitment", "words": "\\bre\\s?recruitment\\b", "site": "rerecruitment.com", "own": ["rerecruitment.com", "tmrec.com"], "page": "https://www.rerecruitment.com/contact-us/"}
  ]

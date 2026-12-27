@@ -73,6 +73,27 @@ def agent_mail(ad):
     return any(exact(ad, f.get("agent_mail", ()), "") for f in BOOK["firms"])
 
 
+def vouch(ad):
+    """Объявление для модели. Почта настоящего агента на gmail выглядит как подделка, поэтому модель должна знать, чья она."""
+    for f in BOOK["firms"]:
+        for mail in f.get("agent_mail", ()):
+            ad = re.sub(rf"(?<![\w.+-]){re.escape(mail)}(?![\w-])", f"[почта агента, её публикует на своём сайте сама {f['name']}]", ad, flags=re.I)
+    return ad
+
+
+def owner(host):
+    """Фирма, которой принадлежит сайт, или None."""
+    return next((f for f in BOOK["firms"] if under((host or "").lower().removeprefix("www."), f["own"])), None) if fresh() else None
+
+
+def legal(agency, found):
+    """Под каким названием искать в реестре. Агента фирмы там быть не должно, ищем саму фирму."""
+    for f, what, _ in found:
+        if what == "agent" or f["words"].search(agency or ""):
+            return f.get("legal") or agency or f["name"]
+    return agency
+
+
 # сам пост предупреждает об этих адресах, а не зовёт по ним писать
 WARNS = re.compile(r"остерег|мошенни|поддельн|фейк|лже|не\s+(?:пишите|отвечайте|верьте|переходите)|қаллоб|фиребгар|\bscam|\bfake|\bbeware", re.I)
 
@@ -102,8 +123,8 @@ def find(ad, country, site=None):
     for f in BOOK["firms"]:
         mail = exact(ad, f.get("agent_mail", ()), "")
         if mail:  # почта на gmail бывает и у настоящего агента, если её называет сама фирма
-            found.append((f, "agent", mail.rpartition("@")[2]))
-            seen = [h for h in seen if h != found[-1][2]]
+            found.append((f, "agent", mail))
+            seen = [h for h in seen if h != mail.rpartition("@")[2]]
     for host in seen:
         if under(host, BOOK["state"]) or under(host, SHARED):
             continue

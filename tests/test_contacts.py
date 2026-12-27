@@ -50,6 +50,9 @@ CASES = (  # (объявление, что должна сказать свер�
 )
 
 
+OPEN = bot.open_link
+
+
 def main():
     failed = 0
 
@@ -83,6 +86,16 @@ def main():
     # у настоящего агента Concordia почта на gmail
     real = JOB + "Concordia, Student Exchange Center, infoexchangecentre@gmail.com"
     check("почта агента", ([w for _, w, _ in contacts.find(real, "UK")], bot.check_ad(real)[0]), (["agent"], "🟢"))
+    for ask in (bot.check_ad, bot.check_ad_tj):
+        check("gmail не назван агентом", "infoexchangecentre@gmail.com" in ask(real) and "Student Exchange" not in ask(real).split("\n\n")[-1], True)
+    check("модель знает, чья это почта", ("@gmail" in bot.build_prompt(real, codes=True), "сама Concordia" in bot.build_prompt(real, codes=True)), (False, True))
+    check("в реестре ищем фирму, а не её агента", contacts.legal("Student Exchange Center", contacts.find(real, "UK")), "Concordia (UK) Ltd")
+    check("чужое агентство не подменяем", contacts.legal("Olden Job", contacts.find(JOB + "Pro-Force", "UK")), "Olden Job")
+    # настоящий сайт фирмы моделью не проверяем
+    bot.open_link = None
+    for link in ("https://www.fruitfuljobs.com/index", "hopslaboursolutions.com/sws"):
+        for lang, texts in ((False, bot), (True, bot.tj)):
+            check(f"настоящий сайт {link}", bot.answer_text(link, 1, lang)[0].startswith(texts.OWN_SITE[:12]), True)
     # не Великобритания: Concordia и HOPS бывают и в других странах
     check("гостиница Concordia в Польше", contacts.find("Гостиница Concordia, Польша, hotel@concordia-krakow.pl", "PL"), [])
     # человек прислал ссылку: сверяется и сам сайт, даже если страница не открылась
@@ -92,7 +105,7 @@ def main():
 
     def closed(link):
         raise bot.links.LinkError("closed")
-    was, bot.open_link = bot.open_link, closed
+    was, bot.open_link = OPEN, closed
     for lang, texts in ((False, bot), (True, bot.tj)):
         check("страница закрыта", texts.CONTACTS in bot.answer_text("https://fruitfulljobs.com/apply", 1, lang)[0], True)
         check("закрытая страница другой фирмы", texts.CONTACTS in bot.answer_text("https://praca-warszawa.pl/apply", 1, lang)[0], False)
