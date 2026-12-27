@@ -226,13 +226,15 @@ def vote(chat_id, value):
 
 
 def recall(key):
-    """Готовая оценка объявления по отпечатку или None."""
+    """(готовая оценка объявления по отпечатку, сколько секунд ей ещё верить) или (None, 0)."""
     if not database():
-        return None
+        return None, 0
     try:
-        return run([["GET", "sw:ad:" + key]], timeout=3)[0]
+        answer, left = run([["GET", "sw:ad:" + key], ["TTL", "sw:ad:" + key]], timeout=3)
+        return answer, max(0, left or 0)
     except Exception as e:
         print(f"память ответов: {e.__class__.__name__}", file=sys.stderr)
+        return None, 0
 
 
 def remember(key, answer, days):
@@ -306,24 +308,40 @@ def spent():
     return max(0.0, float(run([["GET", "sw:money:" + day()]], timeout=3)[0] or 0))
 
 
-def can_spend():
-    """Можно ли сегодня сделать ещё один платный запрос. None, если база не отвечает: тогда деньги лучше не тратить."""
+def can_spend(most=0):
+    """Хватит ли сегодня денег на запрос ценой до most. None, если база не отвечает: тогда деньги лучше не тратить.
+    Без базы расходы не посчитать, поэтому платных запросов нет."""
     if not database():
-        return True
+        return False
     try:
-        return spent() < DAY_MONEY
+        return spent() + most < DAY_MONEY
     except Exception as e:
         print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
         return None
 
 
-def spend(cost):
-    """Записывает цену платного запроса. Если сервис её не назвал, считаем один цент."""
+def take(most):
+    """Занимает деньги до запроса: иначе несколько запросов сразу вместе вышли бы за лимит.
+    Возвращает запись, которую потом закроет settle, или None, если денег не хватает или база не отвечает."""
     if not database():
-        return
+        return None
     key = "sw:money:" + day()
     try:
-        run([["INCRBYFLOAT", key, f"{cost if isinstance(cost, (int, float)) else 0.01:.6f}"], ["EXPIRE", key, 2 * DAY]], timeout=3)
+        total = float(run([["INCRBYFLOAT", key, f"{most:.6f}"], ["EXPIRE", key, 2 * DAY]], timeout=3)[0])
+    except Exception as e:
+        print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
+        return None
+    if total <= DAY_MONEY + 1e-9:
+        return key, most
+    settle((key, most), 0)
+    return None
+
+
+def settle(taken, cost):
+    """Вместо занятых денег записывает настоящую цену. Если сервис её не назвал, считаем один цент."""
+    key, most = taken
+    try:
+        run([["INCRBYFLOAT", key, f"{(cost if isinstance(cost, (int, float)) else 0.01) - most:.6f}"]], timeout=3)
     except Exception as e:
         print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
 

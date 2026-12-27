@@ -6,6 +6,7 @@ import ast
 import io
 import os
 import sys
+import time
 import urllib.error
 from pathlib import Path
 
@@ -94,6 +95,8 @@ def photos():
     check("фото: паспорт", go(13, "ДОКУМЕНТ", **jpg), bot.PHOTO_ERRORS["document"])
     check("фото: без текста", go(14, "ПУСТО", **jpg), bot.PHOTO_ERRORS["empty"])
     check("фото: модель недоступна", go(15, None, **jpg), bot.PHOTO_ERRORS["bad"])
+    check("фото: размыто", go(21, "НЕЧЁТКО", **jpg), bot.PHOTO_ERRORS["blur"])
+    check("фото: длинный текст прочитан целиком", len(bot.read_photo(("big", 9, "image/jpeg"))) if reply.update(photo="Склад. " * 1500) is None else 0, len(("Склад. " * 1500).strip()))
     check("фото: не прочиталось, но есть подпись", "🔴" in go(16, "ПУСТО", caption="Склад в Польше, 2000 евро, предоплата за визу 300 евро", **jpg), True)
     check("фото: таджикский текст", bot.tj.TITLES["Подозрительно"] in go(17, "Дар Полша анбор, моҳе 5000 злотий, барои ҳуҷҷатҳо 200 евро", **jpg), True)
     size[0] = bot.MAX_PHOTO + 5
@@ -142,6 +145,8 @@ def photos():
             raise e
         return {"choices": [{"message": {"content": "1 | Склад | Подозрительно | деньги"}}]}
     bot.ask_model, real_post, bot.post_json = ASK, bot.post_json, only_paid
+    bills, real_money = [], (bot.stats.take, bot.stats.settle)
+    bot.stats.take, bot.stats.settle = lambda most: ("k", most), lambda taken, cost: bills.append((taken[1], cost))
     check("бесплатный лимит кончился: отвечает платный, помним 10 дней", bot.ask_judges("a")[1], 10)
     check("бесплатные спрошены первыми", [p["model"] for _, p, _ in seen], ["gemini-3.5-flash-lite", "gemini-3.5-flash", paid])
     check("адрес, ключ и сервер платного", (seen[2][0], seen[2][2], seen[2][1]["provider"], seen[2][1]["temperature"]),
@@ -150,7 +155,21 @@ def photos():
     seen.clear()
     bot.ask_judges("b")
     check("второй раз сразу платный", [p["model"] for _, p, _ in seen], [paid])
-    real_can, bot.stats.can_spend = bot.stats.can_spend, lambda: False
+    check("цена не названа: так и записываем", bills, [(bot.MOST, None)] * 2)
+    for lost, want in ((False, 0), (True, bot.MOST / 5)):
+        def fail(*a, lost=lost, **k):
+            e = bot.BotError("ошибка")
+            e.lost = lost
+            raise e
+        bills.clear()
+        bot.post_json = fail
+        try:
+            bot.post_paid("O", {"model": paid})
+        except bot.BotError:
+            pass
+        check(f"ответа нет, ответ потерян: {lost}", bills, [(bot.MOST, want)])
+    bot.post_json = only_paid
+    bot.stats.take = lambda most: None
     seen.clear()
     bot._paused.clear()
     try:
@@ -158,7 +177,8 @@ def photos():
     except bot.BotError:
         pass
     check("деньги на день кончились: платного не спрашиваем", paid not in [p["model"] for _, p, _ in seen] and len(seen) > 1, True)
-    bot.stats.can_spend = real_can
+    bot.stats.take, bot.stats.settle = real_money
+    check("без базы платных запросов нет", (bot.stats.take(0.01), bot.stats.can_spend()), (None, False))
     bot._paused.clear()
     bot.post_json = real_post
     for code, want in ((402, 600), (403, 600), (400, 0), (503, 30)):
@@ -179,7 +199,7 @@ def photos():
             raise bot.BotError("ошибка 429")
         return "1 | Склад | Нормально | понятно"
     bot.ask_model = answer
-    bot.stats.recall, bot.stats.remember = base.get, lambda key, text, days: base.update({key: text, "дней": days})
+    bot.stats.recall, bot.stats.remember = lambda key: (base.get(key), 86400), lambda key, text, days: base.update({key: text, "дней": days})
     bot.judge("Склад, 100 руб")
     check("Gemini занят: «Нормально» проверяет вторая, помним день", (asked, base["дней"]),
           (["gemini-3.5-flash-lite", "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b"], 1))
@@ -213,6 +233,12 @@ def photos():
     base.update({k: "1 | Нормально" for k in base})  # такую оценку могла сохранить прежняя версия
     bot._checked.clear()
     check("негодная оценка из базы заменяется новой", (len(bot.parse_answer(bot.judge("Повар, 300 руб"))[1]) > 0, len(asked)), (True, 2))
+    bot._checked.clear()
+    kept, bot.stats.recall = bot.stats.recall, lambda key: ("1 | Склад | Нормально | понятно", 60)  # база забудет оценку через минуту
+    bot.judge("Сварщик, 400 руб")
+    check("оценка в памяти живёт не дольше, чем в базе", all(until - time.time() <= 60 for until, _ in bot._checked.values()), True)
+    bot.stats.recall = kept
+    bot._checked.clear()
     check("🔴 без причин остаётся 🔴", bot.parse_answer("1 | Склад | Подозрительно")[0], "Подозрительно")
     bot.ask_model = differ
     check("запасные разошлись: берём строгую", bot.parse_answer(bot.ask_judges("x")[0])[0], "Подозрительно")
@@ -397,6 +423,54 @@ def english():
     check("русское и таджикское объявление: запрос прежний", [note in bot.build_prompt(t, codes=True) for t in ("Склад в Польше, 2500 евро, Amazon Logistics", "Ба Полша коргар лозим, маош 2500 евро", "+48 555 010 200 1500 €")], [False] * 3)
 
 
+def green():
+    """Когда 🟢 нельзя: в объявлении просят деньги или прочитано не всё. И что видно под 🟢, если реестр молчит."""
+    real = bot.judge, bot.open_link, bot.registry_rows
+    norm = "1 | Склад | Нормально | указана зарплата\nАГЕНТСТВО | {} | {}\nКОДЫ | ДИГАР"
+    bot.judge = lambda ad: norm.format("нет", "PL")
+    asks = "Склад в Польше, 5000 злотых в месяц, график 5/2. "
+    for check_one, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+        lang = "tj" if texts is bot.tj else "ru"
+        check(f"{lang} обычное объявление", check_one(asks).startswith(texts.TITLES["Нормально"]), True)
+        for ad, quote in ((asks + "Предоплата за визу 200 евро", "Предоплата за визу 200 евро"), (asks + "Пешпардохт барои виза 200 евро", "Пешпардохт барои виза 200 евро"),
+                          (asks + "Visa fee 300 EUR", "Visa fee 300 EUR")):
+            got = check_one(ad)
+            check(f"{lang} просят деньги: {quote}", (got.split("\n")[0], texts.QUOTE.format(quote) in got, texts.ASK_MONEY in got, texts.ADVICE["Проверить"] in got, "🟢" in got),
+                  (texts.TITLES["Проверить"], True, True, True, False))
+        for ad in ("Без предоплаты", "За визу 200 евро платит работодатель", "Предоплата не требуется"):
+            check(f"{lang} хороший знак: {ad}", check_one(asks + ad).startswith(texts.TITLES["Нормально"]), True)
+        bot.judge = lambda ad: norm.format("нет", "PL").replace("Нормально", "Подозрительно")
+        check(f"{lang} 🔴 остаётся", check_one(asks + "Предоплата за визу 200 евро").startswith(texts.TITLES["Подозрительно"]), True)
+        bot.judge = lambda ad: norm.format("нет", "PL")
+
+        bot.registry_rows = lambda country: ("", None, False)
+        agency, firm = "Nordic Staffing Agency", "Fresh Farm Ltd"
+        for country in ("DE", "UK", "SK", "LT"):
+            bot.judge = lambda ad, country=country: norm.format(agency, country)
+            got = check_one(asks)
+            check(f"{lang} {country} реестр молчит", got.startswith(texts.TITLES["Нормально"] + "\n\n" + texts.NOT_IN_TIME[True] + "\n\n"), True)
+        bot.judge = lambda ad: norm.format(firm, "UK")
+        check(f"{lang} молчит, не агентство", texts.NOT_IN_TIME[False] in check_one("Ферма, 2000 фунтов в месяц"), True)
+        bot.judge = lambda ad: norm.format(agency, "PL")
+        got = check_one(asks)
+        check(f"{lang} Польша молчит: по-прежнему 🟡", (got.startswith(texts.TITLES["Проверить"]), texts.NOT_IN_TIME[True] in got), (True, False))
+        bot.registry_rows = lambda country: ("", [], False)
+        bot.judge = lambda ad: norm.format(agency, "SK")
+        check(f"{lang} реестр ответил: строки нет", texts.NOT_IN_TIME[True] in check_one(asks), False)
+        bot.registry_rows = real[2]
+        bot.judge = lambda ad: norm.format("нет", "PL")
+
+        bot._found.partial = None
+        bot.open_link = lambda link: ("hh.ru", asks * 200)
+        got = bot.answer_text("https://hh.ru/vacancy/1", 1, texts is bot.tj)[0]
+        check(f"{lang} длинная страница", (texts.LONG_PAGE in got, texts.TITLES["Проверить"] in got, texts.PART_NOTE in got, texts.TITLES["Нормально"] in got), (True, True, True, False))
+        bot._found.partial = None
+        bot.open_link = lambda link: ("hh.ru", asks * 3)
+        got = bot.answer_text("https://hh.ru/vacancy/1", 1, texts is bot.tj)[0]
+        check(f"{lang} обычная страница", (texts.LONG_PAGE in got, texts.TITLES["Нормально"] in got), (False, True))
+    bot.judge, bot.open_link, bot.registry_rows = real
+
+
 def main():
     for s in ("30 000 - 50 000 руб", "3 000 000 вон", "2 500 000 - 3 000 000 вон", "150000000 сум", "с 08-00 до 17-30", "график 7-00 20-00"):
         check(f"не телефон: {s}", bot.hide_personal(s), s)
@@ -410,7 +484,10 @@ def main():
                     ("Паспорт серия AA номер 1234567", "Паспорт серия AA номер [номер]"), ("паспорт серия 4512 номер 345678", "паспорт серия [номер]"),
                     ("Passport is required, 2500 EUR", "Passport is required, 2500 EUR"), ("паспорт, оплата 12 000 000 вон", "паспорт, оплата 12 000 000 вон"), ("Passport required, 2500 EUR", "Passport required, 2500 EUR"), ("valid passport, 12 000 000 won", "valid passport, 12 000 000 won"), ("паспорт 4510 123456", "паспорт [номер]"),
                     ("ставки 1500 2000 2500 3000 евро", "ставки 1500 2000 2500 3000 евро"), ("загранпаспорт, 30 000 рублей", "загранпаспорт, 30 000 рублей"),
-                    ("паспорт и 1500 евро", "паспорт и 1500 евро"), ("паспорт до 2027 года, оклад 120000", "паспорт до 2027 года, оклад 120000")):
+                    ("паспорт и 1500 евро", "паспорт и 1500 евро"),
+                    ("Рахимов Далер, 12.03.1995 г.р.", "Рахимов Далер, [дата рождения] г.р."), ("Дата рождения: 01.02.1990", "Дата рождения: [дата рождения]"), ("родился 5 марта 1995 года", "родился [дата рождения] года"),
+                    ("Date of birth 1990-02-01", "Date of birth [дата рождения]"), ("санаи таваллуд 12.03.1995", "санаи таваллуд [дата рождения]"), ("Мужчины 1980-2005 г.р.", "Мужчины 1980-2005 г.р."),
+                    ("выезд 12.03.2027 г. Рязань", "выезд 12.03.2027 г. Рязань"), ("вакансия от 12.03.2027 г., работа", "вакансия от 12.03.2027 г., работа"), ("договор с 01.02.2027 года, рождественские выходные", "договор с 01.02.2027 года, рождественские выходные"), ("паспорт до 2027 года, оклад 120000", "паспорт до 2027 года, оклад 120000")):
         check(f"карты и документы: {s}", bot.hide_personal(s), want)
     for s in ("Ищу работу ASP.NET/C#", "знаю node.js/react", "ставка 5.5/час", "почта a@site.ru/hr"):
         check(f"не ссылка: {s}", links.find_link(s), None)
@@ -433,6 +510,7 @@ def main():
         check(f"бот отвечает: {name}", len(sent), 1)
     thanks()
     contracts()
+    green()
     photos()
     english()
     print(f"\nСбоев: {len(bad)}")

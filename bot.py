@@ -191,6 +191,7 @@ SMALL_TALK = {
 }
 # ни одна модель не отвечает
 BY_WORDS = "Сейчас доступна только простая проверка, она могла увидеть не всё. Пришлите объявление ещё раз через час или два."
+ASK_MONEY = "За что эти деньги, кому они идут и вернут ли их?"
 ATTENTION = "⚠️ Обратите внимание"
 QUOTE = "В объявлении написано «{}»."
 CAREFUL = {
@@ -263,8 +264,9 @@ EXTRA = """
 
 
 class BotError(Exception):
-    """Ошибка с текстом, который можно показать: без токенов и адресов. pause - сколько секунд не беспокоить этот сервис."""
-    pause = 0
+    """Ошибка с текстом, который можно показать: без токенов и адресов. pause - сколько секунд не беспокоить этот сервис.
+    lost - запрос ушёл, а ответ не дошёл."""
+    pause, lost = 0, False
 
 
 # ---------- Настройки ----------
@@ -307,7 +309,7 @@ def post_json(url, payload, headers=None, timeout=90, what="сервис", retry
         raise error from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         error = BotError(f"{what}: нет ответа ({e.__class__.__name__})")
-        error.pause = 30
+        error.pause, error.lost = 30, True
         raise error from None
 
 
@@ -391,14 +393,22 @@ def awake(queue):
     return [m for m in queue if _paused.get((m[0], m[2]), 0) <= now]
 
 
+MOST, MOST_CONTRACT = 0.01, 0.05  # сколько долларов занять под один запрос. Обычно он в несколько раз дешевле, разница сразу возвращается
+
+
 def post_paid(key, payload, **options):
-    """Платный запрос. Если дневной лимит денег кончился, он не отправляется."""
-    if not stats.can_spend():
+    """Платный запрос. Деньги под него занимаются заранее. Если до дневного лимита их не хватает, он не отправляется."""
+    taken = stats.take(MOST_CONTRACT if payload["model"] in CONTRACT_MODELS else MOST)
+    if not taken:
         error = BotError("платный Gemini: дневной лимит денег")
         error.pause = 600
         raise error
-    answer = post_json(OPENROUTER + "/chat/completions", payload, {"Authorization": f"Bearer {key}"}, **options)
-    stats.spend((answer.get("usage") or {}).get("cost"))
+    try:
+        answer = post_json(OPENROUTER + "/chat/completions", payload, {"Authorization": f"Bearer {key}"}, **options)
+    except BotError as e:  # за отказ денег не берут, а если ответ не дошёл, могли и взять
+        stats.settle(taken, taken[1] / 5 if e.lost else 0)
+        raise
+    stats.settle(taken, (answer.get("usage") or {}).get("cost") if isinstance(answer, dict) else None)
     return answer
 
 
@@ -443,8 +453,14 @@ def ask_model(prompt, queue=None, wait=90, **params):
 
 # ---------- Проверка объявления ----------
 
+DATE = r"(?:\d{1,2}[./ -]\d{1,2}[./ -](?:19|20)\d{2}|(?:19|20)\d{2}-\d{2}-\d{2}|\d{1,2}\s+[а-яёӣӯқғҳҷa-z]{3,9}\s+(?:19|20)\d{2})(?!\d)"
+# дата рождения - полная дата рядом с такими словами. «1980-2005 г.р.» в объявлении - это требование к возрасту, его не трогаем
+BORN = re.compile(rf"(?:\bдат[аы]\s+рождения|\bродил(?:ся|ась)|\bд\.\s?р\.|\b(?:санаи|соли|рӯзи|рузи)\s+таваллуд\w*|\bdate\s+of\s+birth|\bbirth\s*date|\bborn(?:\s+on)?|\bdob)\W{{0,4}}(?P<day>{DATE})"
+                  rf"|(?<!\d)(?P<day2>{DATE})\s*(?:г(?:ода|\.)?\s*(?:р\b|рожд)|соли\s+таваллуд)", re.I)
+
+
 def hide_personal(text):
-    """Убирает телефоны и имя ящика. Домен почты остаётся: hotmail - важный признак."""
+    """Убирает телефоны, даты рождения и имя ящика. Домен почты остаётся: hotmail - важный признак."""
     text = re.sub(r"[\w.+-]+@([\w-]+\.[\w.-]+)", r"[почта на \1]", text)
     # карта (16 цифр), счёт IBAN и номер рядом со словом «паспорт»: люди присылают их, когда рассказывают об обмане
     text = re.sub(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b", "[номер счёта]", text)
@@ -453,6 +469,7 @@ def hide_personal(text):
                   r"(?:(?:№|номер|рақами?|number|no|nr|num|id|č|#|is|(?:серия|series)(?: ?[A-ZА-Я]{1,2}\b)?)\W{0,3}){0,3})"
                   r"(?:\d{2} ?\d{2}\W{1,3}(?:№|номер)\W{0,3}\d{6}|[A-ZА-Я]{0,2} ?\d{2} ?\d{2} ?\d{3,6}|(?=[A-Z0-9]*(?:\d[A-Z]*){4})[A-Z0-9]{8,10}\b)"
                   r"(?!\d|\s*(?:сум|сом|руб|₽|\$|€))", r"\1[номер]", text, flags=re.I)
+    text = BORN.sub(lambda m: m.group().replace(m.group("day") or m.group("day2"), "[дата рождения]"), text)
     # номер с «+» или 9 и больше цифр без пробелов вокруг тире: вилка «30 000 - 50 000» не телефон
     text = re.sub(r"\+\s?\d(?:[\s().-]*\d){8,14}(?!\d)", "[телефон]", text)
     money = r"(?!\s*(?:сум|сом|руб|р\b|₽|вон|тенге|тг|млн|\$|€|usd|won))"
@@ -616,6 +633,8 @@ PROBLEM = {"stopped": "Почему по официальному реестру
            "foreigners": "Почему в официальном реестре указано, что вы не работаете с иностранцами?",
            "lapsed": "Почему по реестру Роструда у вас нет действующей аккредитации?",
            "bankrupt": "Почему в официальном реестре указано, что у вас идёт банкротство?"}
+NOT_IN_TIME = {True: "⚠️ Агентство не проверено, официальный реестр сейчас не отвечает.",
+               False: "⚠️ Фирма не проверена, официальный реестр сейчас не отвечает."}
 UNCONFIRMED = "Агентство в реестре не подтверждено. Попросите его номер и проверьте сами."
 AGENCY_ONLY = ("NO", "PL", "CZ")  # без записи в этих реестрах агентство работать не может. Литовский список уже: в нём только аренда работников
 REPORT = {
@@ -672,6 +691,13 @@ def registry_problem(name, country, ad):
 def unconfirmed(name, country, ad):
     """Объявление дало кадровое агентство, а в реестре его нет или реестр не ответил."""
     return bool(name and country in AGENCY_ONLY and simple.is_agency(name, ad) and not look_up(name, [country])[0][1])
+
+
+def not_checked(name, country, ad, tajik=False):
+    """Строка сразу под зелёной оценкой, если реестр не ответил: внизу её можно не заметить. Пусто, если всё проверено."""
+    if not (name and worth_showing(name, country, ad) and look_up(name, [country])[0][2] is None):
+        return []
+    return [(tj if tajik else sys.modules[__name__]).NOT_IN_TIME[simple.is_agency(name, ad)]]
 
 
 def registry_report(name, countries, tajik=False, brief=False, agency=False, asked=None):
@@ -753,6 +779,11 @@ def partial():
     return getattr(_found, "partial", False)
 
 
+def money_ahead(ad):
+    """Фраза, где с человека просят деньги за визу или оформление, или None. Модель может её пропустить, поэтому перед 🟢 проверяет и код."""
+    return next((hide_personal(part).replace("«", "").replace("»", "") for code, part in simple.signs(ad) if code == "деньги"), None)
+
+
 def ask_judges(prompt):
     """(ответ, сколько дней помнить). Сначала обе модели Gemini, запасные только если они не ответили.
     Запасные чаще пропускают обман, поэтому «Нормально» от одной проверяет вторая и берётся более строгая оценка.
@@ -795,11 +826,11 @@ def judge(ad):
         until, answer = _checked.get(key, (0, None))
         if time.time() < until:
             return answer
-    answer = stats.recall(key)
+    answer, left = stats.recall(key)
     try:
         parse_answer(answer or "")
     except BotError:  # в базе этой оценки нет или она записана по старым правилам
-        answer, days = ask_judges(prompt)
+        (answer, days), left = ask_judges(prompt), 3600
         parse_answer(answer)  # ответ не по формату не запоминаем
         if not days:
             return answer
@@ -807,7 +838,7 @@ def judge(ad):
     with _checked_lock:
         if len(_checked) >= 500:
             _checked.clear()
-        _checked[key] = (time.time() + 3600, answer)  # дольше оценку помнит база, там у неё есть срок
+        _checked[key] = (time.time() + min(3600, left), answer)  # дольше оценку помнит база, там у неё есть срок
     return answer
 
 
@@ -846,7 +877,10 @@ def check_ad(ad):
     one = verdict == "Нормально" and ONE in answer
     unknown = verdict != "Подозрительно" and unconfirmed(agency, country, ad)
     note, unfinished = ONE_NOTE if one else None, False
-    if verdict == "Нормально" and free_mail(ad):
+    money = money_ahead(ad) if verdict == "Нормально" else None
+    if money:
+        verdict, reasons, note = "Проверить", [ASK_MONEY], QUOTE.format(money)
+    elif verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
     elif verdict == "Нормально" and registry_problem(agency, country, ad):
@@ -860,7 +894,7 @@ def check_ad(ad):
         verdict, reasons = "Проверить", []
     _found.country, _found.verdict = country, verdict
     stop = verdict == "Подозрительно" and STOP & set(codes)
-    blocks = [TITLES[verdict]] + ([note] if note else [])
+    blocks = [TITLES[verdict]] + ([note] if note else []) + (not_checked(agency, country, ad) if verdict == "Нормально" else [])
     ask = []
     if verdict == "Нормально":  # советы «уточните…» - отдельно от того, что в объявлении понятно
         ask = [r for r in reasons if r.lower().startswith("уточн") and not ("зарплат" in r.lower() and PAY.search(ad))
@@ -888,6 +922,7 @@ LINK_ERRORS = {
     "empty": "Страница открылась, но текста объявления я на ней не нашёл. Скопируйте его и пришлите сюда.",
 }
 FROM_LINK = "Прочитал страницу {host}."
+LONG_PAGE = " Она очень длинная, поэтому проверил только начало. Остальное скопируйте и пришлите текстом."
 UNKNOWN_SITE = " Сам сайт я не проверяю, не вводите там паспорт и данные карты."
 KNOWN_SITES = ("hh.ru", "hh.kz", "hh.uz", "headhunter.kg", "superjob.ru", "rabota.ru", "zarplata.ru", "avito.ru", "trudvsem.ru", "somon.tj",
                "t.me", "telegram.me", "pracuj.pl", "olx.pl", "olx.kz", "olx.uz", "indeed.com", "linkedin.com")
@@ -930,12 +965,15 @@ def answer_text(text, chat_id, tajik=False):
         if own_words(text):
             return failed + "\n\n" + (talk_tj if tajik else talk)(own_words(text), chat_id), text
         return failed, text
+    long = len(page) > links.MAX_TEXT
+    if long:
+        page, _found.partial = page[:links.MAX_TEXT].strip(), True
     if own_words(text):  # рядом со ссылкой могли написать важное: «с меня просят 200 $ за визу»
         page += "\n\nТекст сообщения, в котором прислали ссылку:\n" + own_words(text)
     answer = (check_ad_tj if tajik else check_ad)(page)
     known = any(host == h or host.endswith("." + h) for h in KNOWN_SITES)
     texts = tj if tajik else sys.modules[__name__]
-    return texts.FROM_LINK.format(host=host) + ("" if known else texts.UNKNOWN_SITE) + "\n\n" + answer, PAGE + page
+    return texts.FROM_LINK.format(host=host) + (texts.LONG_PAGE if long else "") + ("" if known else texts.UNKNOWN_SITE) + "\n\n" + answer, PAGE + page
 
 
 # ---------- Фото и скриншоты ----------
@@ -946,7 +984,10 @@ READ_PHOTO = """Перепиши весь текст с этой картинк�
 Время, заряд и сеть телефона, а также кнопки приложения не переписывай. Если на снимке есть карточка работодателя (название рядом с логотипом, рейтингом или отзывами), напиши эту строку так: Компания: название
 Если это паспорт, удостоверение, виза или банковская карта человека, ответь одним словом: ДОКУМЕНТ
 Страница договора это не личный документ, её перепиши, даже если в ней есть имя или номер паспорта человека.
-Если текста нет или его нельзя прочитать, ответь одним словом: ПУСТО"""
+Если текста на картинке нет, ответь одним словом: ПУСТО
+Если часть текста размыта, закрыта или обрезана и прочитать её нельзя, не угадывай слова. Перепиши то, что видно, а на месте непрочитанных строк напиши [НЕЧЁТКО]
+Если весь текст нечёткий, ответь одним словом: НЕЧЁТКО"""
+HAZY = re.compile(r"\[\s*НЕЧ[ЁЕ]ТКО\s*\]", re.I)  # часть снимка модель не разобрала
 # верх экрана на скриншоте: «08:56 1 92 < 3»
 CLOCK = re.compile(r"^\W*\d{1,2}:\d{2}(?!\s*[-–—]\s*\d)(?:[\W_]*(?:\d{1,3}%?(?!\s\d{3}\b)|LTE|[345]G|Wi-?Fi|VPN)(?=\W))*\W*", re.I)
 PHOTO = "Прочитал на фото\n«{text}»"
@@ -954,6 +995,7 @@ ALBUM = "Прочитал {n} фото как одно объявление. Е�
 ALBUM_NOTES = {  # что не так с отдельными фото альбома, {n} - их номера
     "document": "Фото {n} похоже на личный документ. Не присылайте паспорт и карты ни мне, ни незнакомым людям. Удалите его из чата.",
     "bad": "Фото {n} прочитать не получилось, поэтому проверка неполная. Пришлите все фото ещё раз вместе или вакансию текстом.",
+    "blur": "Фото {n} нечёткое, поэтому проверка неполная. Пришлите все фото ещё раз вместе или вакансию текстом.",
     "empty": "На фото {n} не нашёл текста. Если он там есть, пришлите снимок почётче.",
     "many": "За один раз читаю до 5 фото, остальные не проверил. Лучше пришлите вакансию текстом или ссылкой.",
     "long": "Текста очень много, поэтому проверил только начало. Остальное пришлите отдельно.",
@@ -963,11 +1005,12 @@ CONTRACT_PHOTO = "Проверил договор по {n} фото. Если в
 CONTRACT_PRIVATE = "Фото {n} похоже на личный документ, его я не проверял. Если это страница договора, закройте на ней личные данные и пришлите все фото ещё раз."
 CONTRACT_ALBUM = "Если среди фото была и вакансия, пришлите её отдельно."
 CONTRACT_PHOTO_OFF = "Похоже, это договор, а не вакансия. Договоры я сейчас не проверяю."
-UNREAD = {"bad", "big", "many", "long"}  # фото без текста сюда не входит: это часто просто картинка к вакансии
+UNREAD = {"bad", "big", "blur", "many", "long"}  # фото без текста сюда не входит: это часто просто картинка к вакансии
 ALBUM_QUIET, ALBUM_WAIT = 2.5, 15  # сколько секунд ждать следующее фото альбома и сколько всего
 MAX_ALBUM, MAX_ALBUM_TEXT = 5, 15000  # сколько фото альбома читаем и сколько букв в них
 NOT_OPENED = "Файлы и видео я не открываю, поэтому ответил только по тексту сообщения."
 PHOTO_ERRORS = {
+    "blur": "Фото нечёткое, текст не разобрать. Пришлите снимок почётче или текст объявления.",
     "empty": "Не нашёл на фото текста. Пришлите снимок почётче или текст объявления.",
     "document": "Похоже, это личный документ. Не присылайте паспорт и карты ни мне, ни незнакомым людям. Удалите это сообщение из чата.",
     "big": "Файл слишком большой. Пришлите скриншот или текст объявления.",
@@ -1010,29 +1053,31 @@ def picture(data, kind):
 
 
 def read_photo(photo):
-    """Текст с картинки. Читают только модели, которые видят картинки."""
+    """Текст с картинки. Что на ней, до чтения не видно, а там может быть договор или паспорт. Поэтому, если платный Gemini подключён,
+    читает только он: тексты там не идут на обучение. Не ответил - просим прислать текст, другим моделям фото не уходит."""
     file_id, size, kind = photo
     if size > MAX_PHOTO:
         raise PhotoError("big")
-    queue = vision_models()
+    closed = pdf_ready()
+    queue = [*paid_gemini(), *((*m[:2], CONTRACT_MODELS[0]) for m in paid_gemini())] if closed else vision_models()
     if not queue:
         raise PhotoError("bad")
     try:
         messages = [{"role": "user", "content": [{"type": "text", "text": READ_PHOTO}, picture(download_file(file_id), kind)]}]
-        try:  # на фото может быть договор, поэтому первым его видит платный Gemini, где тексты не идут на обучение
-            text = ask_model(messages, paid_gemini(), wait=15, temperature=0, provider=PRIVATE) if pdf_ready() else ""
-        except BotError:
-            text = ""
-        text = (text or ask_model(messages, queue, wait=40, temperature=0)).strip()
+        text = ask_model(messages, queue, wait=40, temperature=0, **({"provider": PRIVATE} if closed else {})).strip()
     except (BotError, KeyError, TypeError) as e:
         print(f"фото: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
         raise PhotoError("bad") from None
-    word = text.strip("*`. \n").upper()
+    word = text.strip("*`. []\n").upper()
     if word == "ДОКУМЕНТ":
         raise PhotoError("document")
+    if word in ("НЕЧЁТКО", "НЕЧЕТКО"):
+        raise PhotoError("blur")
+    if HAZY.search(text) and len(re.findall(r"\w", HAZY.sub("", text))) < 10:
+        raise PhotoError("blur")
     if word == "ПУСТО" or len(re.findall(r"\w", text)) < 10:
         raise PhotoError("empty")
-    return text[:links.MAX_TEXT]
+    return text  # длинный текст обрежет reply_to_photos и скажет об этом
 
 
 def collect_album(chat_id, group, item):
@@ -1054,10 +1099,11 @@ def collect_album(chat_id, group, item):
 
 
 def read_photos(photos):
-    """Для каждого фото (текст, None) или (None, что не так)."""
+    """Для каждого фото (текст, None) или (None, что не так). Если прочиталась только часть снимка, есть и текст, и «blur»."""
     def one(photo):
         try:
-            return read_photo(photo), None
+            text = read_photo(photo)
+            return HAZY.sub("", text).strip(), "blur" if HAZY.search(text) else None
         except PhotoError as e:
             return None, e.code
     if len(photos) == 1:
@@ -1088,7 +1134,7 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
     read = read_photos(photos)
     texts = [text for text, _ in read if text]
     if not texts:
-        code = next(c for c in ("document", "bad", "big", "empty") if c in [code for _, code in read])
+        code = next(c for c in ("document", "bad", "big", "blur", "empty") if c in [code for _, code in read])
         if len(caption) > 20 and code != "document":  # картинка могла быть просто украшением к тексту
             _found.partial = code != "empty"
             answer, _ = answer_text(caption, chat_id, tajik)
@@ -1250,7 +1296,7 @@ def compare(data, ad):
 
 def check_contract(read, errors, words, tajik, chat_id, message_id):
     """Ответ на договор. read() читает из него условия. None - это сообщение уже обрабатывается, Telegram прислал его второй раз."""
-    if stats.can_spend() is False:
+    if stats.can_spend(MOST_CONTRACT) is False:
         return errors["all"]
     place = stats.reserve(chat_id, message_id, "pdf", PDF_PER_PERSON, PDF_PER_DAY)
     if place == "again":
@@ -1303,7 +1349,7 @@ def reply_to_contract_photos(photos, private, ad, tajik, chat_id, message_id):
 def with_contract(answer, chat_id, message_id, tajik):
     """Вакансию прислали после договора: добавляем к её проверке сравнение."""
     data, words = (known(chat_id) or {}).get("contract"), tj.CONTRACT if tajik else contract.WORDS
-    if not data or not stats.can_spend() or stats.reserve(chat_id, message_id, "compare", COMPARE_PER_PERSON, COMPARE_PER_DAY) != "ok":
+    if not data or not stats.can_spend(MOST_CONTRACT) or stats.reserve(chat_id, message_id, "compare", COMPARE_PER_PERSON, COMPARE_PER_DAY) != "ok":
         return answer
     done, found = compare(data, _found.ad)
     block = words["failed"] if not done else contract.compare_text(found, words) if found is not None else ""
@@ -1412,7 +1458,10 @@ def check_ad_tj(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     unknown, alone = verdict != "Подозрительно" and unconfirmed(agency, country, ad), False  # alone - других вопросов нет
     unfinished = False
-    if verdict == "Нормально" and free_mail(ad):
+    money = money_ahead(ad) if verdict == "Нормально" else None
+    if money:
+        verdict, alone = "Проверить", True
+    elif verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
     elif verdict == "Нормально" and registry_problem(agency, country, ad):
         verdict, codes = "Проверить", [registry_problem(agency, country, ad)]
@@ -1427,8 +1476,10 @@ def check_ad_tj(ad):
         codes = [c for c in codes if c not in tj.QUESTIONS] or codes
     _found.country, _found.verdict = country, verdict
     stop = verdict == "Подозрительно" and STOP & set(codes)
-    blocks = [tj.TITLES[verdict]]
-    if codes is None:
+    blocks = [tj.TITLES[verdict]] + (not_checked(agency, country, ad, tajik=True) if verdict == "Нормально" else [])
+    if money:
+        blocks += [tj.QUOTE.format(money), tj.SUBTITLES[verdict] + "\n- " + tj.ASK_MONEY]
+    elif codes is None:
         blocks.append(tj.PART_NOTE if unfinished else tj.ONE_NOTE)
     elif verdict != "Нормально" and not alone:
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(

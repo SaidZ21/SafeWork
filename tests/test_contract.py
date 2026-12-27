@@ -371,11 +371,16 @@ def photos():
     check("беда важнее договора", "+992 900 800 800" in snap(48, "one", text="У меня забрали паспорт и не выпускают") and not asked)
 
     say["paid_down"] = True
+    bot._paused.clear()
     text = snap(49, "vacancy")
-    check("платный не ответил, вакансию читает бесплатный", "🟢" in text and any("googleapis" in u for u, _ in asked), text)
+    check("платный не ответил: просим текст, другим моделям фото не уходит", text == bot.PHOTO_ERRORS["bad"] and len(asked) == 2 and all(u.startswith(bot.OPENROUTER) and json.dumps(bot.PRIVATE) in t for u, t in asked), (text, asked))
+    base[f"sw:money:{stats.day()}"] = str(stats.DAY_MONEY)
+    check("деньги на сегодня кончились: фото никому не уходит", snap(49, "vacancy") == bot.PHOTO_ERRORS["bad"] and not asked)
+    del base[f"sw:money:{stats.day()}"]
+    bot._paused.clear()
     say["paid_down"] = False
     snap(49, "vacancy")
-    check("вакансию на фото первым читает платный", asked[0][0].startswith(bot.OPENROUTER))
+    check("вакансию на фото читает платный", asked[0][0].startswith(bot.OPENROUTER) and not any(bot.READ_PHOTO.split("\n")[0] in t for _, t in asked[1:]))
     bot._lang[50] = "tj"
     say["pdf"] = answer(unread=1, risks=[("ПАСПОРТ", "шиноснома дар назди корфармо мемонад")])
     text = snap(50, "tj", "passport")

@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from pathlib import Path
 
@@ -30,6 +31,8 @@ def fake_base(url, commands, headers=None, **_):
             numbers[a[0]][a[1]] += a[2]
         elif name == "INCRBYFLOAT":
             values[a[0]] = str(float(values.get(a[0], 0)) + float(a[1]))
+            out.append({"result": values[a[0]]})
+            continue
         out.append({"result": {"PFCOUNT": lambda: len(set().union(*(people[k] for k in a))),
                                "MGET": lambda: [None] * len(a), "GET": lambda: values.get(a[0]),
                                "HGETALL": lambda: [str(x) for kv in numbers[a[0]].items() for x in kv]}.get(name, lambda: 1)()})
@@ -79,23 +82,36 @@ def main():
     answer = {"usage": 1.234}
     check("расходы видны владельцу", "Сегодня: $0.00 из $0.50\nВсего по ключу: $1.23\n\nРЕЕСТРЫ" in stats.report(1))
     check("расходы спрошены по адресу ключа", asked[0] == ("https://openrouter.ai/api/v1/key", "Bearer O"))
-    stats.spend(0.004)
-    stats.spend(4.9e-06)
+    pay = lambda cost: stats.settle(stats.take(0.05), cost)
+    pay(0.004)
+    pay(4.9e-06)
     check("цены складываются", abs(stats.spent() - 0.004005) < 1e-9 and stats.can_spend())
-    stats.spend(None)
+    pay(None)
     check("цена неизвестна: считаем один цент", abs(stats.spent() - 0.014005) < 1e-9)
     check("деньги считаются по дням Душанбе", list(values) == ["sw:money:" + stats.day()])
-    stats.spend(0.49)
+    values.clear()
+    pay(0.49)
+    with ThreadPoolExecutor(4) as pool:
+        taken = list(pool.map(lambda _: stats.take(0.01), range(4)))
+    check("четыре запроса сразу: за лимит не выходим", sum(map(bool, taken)) == 1 and abs(stats.spent() - 0.5) < 1e-9)
+    check("отказ занятых денег не оставляет", stats.take(0.05) is None and abs(stats.spent() - 0.5) < 1e-9)
     check("лимит кончился", not stats.can_spend() and "Сегодня: $0.50 из $0.50" in stats.report(1))
     values.clear()
     check("новый день: снова можно", stats.can_spend())
+    late = stats.take(0.05)
+    today, stats.day = stats.day, lambda shift=0: "2099-01-01"
+    stats.settle(late, 0.01)
+    check("запрос через полночь записан во вчера", list(values) == [late[0]] and stats.spent() == 0)
+    stats.day = today
+    values.clear()
     answer = None
     check("расходы не узнать: отчёт всё равно есть", "Не получилось узнать все расходы" in stats.report(1) and "Людей: 2" in stats.report(1))
     stats.urllib.request.urlopen = real
     del os.environ["OPENROUTER_API_KEY"]
     broken.append(1)
     check("база не отвечает: деньги не тратим", not stats.can_spend())
-    stats.spend(1)
+    check("база не отвечает: запрос не уходит", stats.take(0.01) is None)
+    stats.settle(("sw:money:x", 0.01), 1)
     stats.count(777009, "ответ")
     check("сбой базы не мешает боту", True)
     print("\n" + text + f"\n\nСбоев: {len(bad)}")

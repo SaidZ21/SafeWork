@@ -110,7 +110,7 @@ def deliver(*messages, gap=0.0):
 def cases(where):
     def same(name, got, want=True):
         check(f"{where}: {name}", got, want)
-    texts.update(a=FIRST, b=SECOND, c=THIRD, no="ПУСТО", doc="ДОКУМЕНТ", down=None)
+    texts.update(a=FIRST, b=SECOND, c=THIRD, blur="НЕЧЁТКО", part=FIRST + "\n[НЕЧЁТКО]\n[нечетко]", no="ПУСТО", doc="ДОКУМЕНТ", down=None)
     n = 1000 if where == "с базой" else 2000
     got = deliver(photo(n, 1, "a"), photo(n, 2, "b"), photo(n, 3, "c"))
     same("три фото, один ответ", len(got), 1)
@@ -126,6 +126,12 @@ def cases(where):
     got = deliver(photo(n + 3, 1, "a"), photo(n + 3, 2, "down"), photo(n + 3, 3, "no"))
     same("непрочитанное фото названо", len(got) == 1 and "Фото 2 прочитать не получилось, поэтому проверка неполная" in got[0] and "На фото 3 не нашёл текста" in got[0])
     same("не всё прочитано, зелёной оценки нет", "🟡" in got[0] and "🟢 Признаков" not in got[0] and bot.PART_NOTE in got[0] and bot.ADVICE["Проверить"] not in got[0])
+    got = deliver(photo(n + 30, 1, "a"), photo(n + 30, 2, "blur"))
+    same("размытое фото: зелёной оценки нет", len(got) == 1 and "Фото 2 нечёткое, поэтому проверка неполная" in got[0] and "🟡" in got[0] and "🟢 Признаков" not in got[0])
+    got = deliver(photo(n + 31, 1, "part", None))
+    same("размыта часть фото: зелёной оценки нет", len(got) == 1 and "Фото 1 нечёткое, поэтому проверка неполная" in got[0] and "🟡" in got[0] and "🟢 Признаков" not in got[0] and "ЧЁТКО]" not in got[0] + prompts[0])
+    texts["all"] = "[НЕЧЁТКО]\n[НЕЧЁТКО]\n[НЕЧЁТКО]"
+    same("размыто всё, ответ построчно", deliver(photo(n + 32, 1, "all", None)), [bot.PHOTO_ERRORS["blur"]])
     got = deliver(photo(n + 20, 1, "b"), photo(n + 20, 2, "down"))
     same("не всё прочитано, красная оценка остаётся", len(got) == 1 and "🔴" in got[0] and bot.PART_NOTE not in got[0])
     got = deliver(photo(n + 21, 1, "a"), photo(n + 21, 2, "no"))

@@ -204,7 +204,7 @@ def read_link(url):
         text = job_posting(page) or plain(main.group(2) if main else page)
         if len(text) < 200:
             text = plain(page)
-    text = text.replace("\x00", "")[:MAX_TEXT].strip()
+    text = text.replace("\x00", "").strip()  # длинную страницу обрежет бот и скажет об этом
     if len(text) < 80:
         raise LinkError("empty")
     return text
