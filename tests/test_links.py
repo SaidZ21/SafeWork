@@ -60,6 +60,13 @@ def main():
     page = '<script>alert(1)</script><script type="application/ld+json">{"@type":"JobPosting","title":"Повар","description":"&lt;p&gt;Нужен опыт&lt;/p&gt;",' \
            '"hiringOrganization":{"name":"Кафе"},"baseSalary":{"currency":"EUR","value":{"minValue":900,"maxValue":1200,"unitText":"MONTH"}}}</script>'
     check("описание для поисковиков", links.job_posting(page), "Повар\nКомпания: Кафе\nЗарплата: 900 - 1200 EUR MONTH\nНужен опыт")
+    shop = '<script type="application/ld+json">{"@type":"JobPosting","title":"Повар","description":"' + "Готовить обеды, график пять через два, жильё рядом. " * 6 + '"}</script><main>Повар. ' + "Готовить обеды. " * 20 + "%s</main>"
+    real_download = links.download
+    for extra, want in (("<p>За визу 300 евро вперёд</p>", True), ("<p>Виза бесплатно</p>", False)):
+        links.download = lambda url, extra=extra: shop % extra
+        got = links.read_link("https://a.ru/1")
+        check(f"текст на самой странице: {extra}", (got.startswith(links.ALSO), "300 евро" in got, "Готовить обеды" in got), (want, want, True))
+    links.download = real_download
     check("текст без разметки", links.plain("<style>a{}</style><p>Склад&nbsp;в <b>Польше</b><br>30 zł</p><script>x</script>"), "Склад в Польше\n30 zł")
     print(f"\nСбоев: {len(bad)}")
     return not bad

@@ -17,8 +17,11 @@ import time
 import zlib
 from urllib.parse import quote, urljoin, urlsplit
 
+import simple
+
 LINK = re.compile(r"(?:https?://|www\.|(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,6}/)[^\s<>«»\"]+", re.I)
 PROMO = re.compile(r"hh\.\w+/mobile|apps\.apple\.com|play\.google\.com|^asp\.net/|^\w+\.js/", re.I)  # реклама приложения и названия программ
+ALSO = "Ещё на этой странице написано, возможно, о другой вакансии:"
 LONG_NOTE = 350  # столько текста рядом со ссылкой - это уже само объявление
 MAX_BYTES, MAX_TEXT, MAX_HOPS, TIMEOUT = 2_000_000, 7000, 5, 12
 HEADERS = {"User-Agent": "SafeWork/1.0 (https://github.com/SaidZ21/SafeWork)", "Accept": "text/html,text/plain;q=0.9",
@@ -201,9 +204,15 @@ def read_link(url):
     else:
         page = download(url)
         main = re.search(r"(?is)<(main|article)\b[^>]*>(.*)</\1\s*>", page)
-        text = job_posting(page) or plain(main.group(2) if main else page)
+        seen = plain(main.group(2) if main else page)
+        job = job_posting(page)
+        text = job or seen
         if len(text) < 200:
             text = plain(page)
+        elif job:  # описание для поисковиков может отличаться от того, что видит человек: «за визу 300 евро» бывает только на самой странице
+            more = [part for code, part in simple.signs(seen) if code != "вычет" and part.rstrip("…") not in " ".join(job.split())]
+            if more:  # ставим в начало, чтобы не обрезалось
+                text = ALSO + "\n" + "\n".join(more) + "\n\n" + text
     text = text.replace("\x00", "").strip()  # длинную страницу обрежет бот и скажет об этом
     if len(text) < 80:
         raise LinkError("empty")

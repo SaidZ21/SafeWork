@@ -48,10 +48,41 @@ def contracts():
             ("вторая страница", "8. Работник обязан возместить расходы.\n9. Реквизиты и подписи сторон", True),
             ("английский", "EMPLOYMENT AGREEMENT\nEmployer: Example Ltd. Employee: Sample Worker.\nThe Employee shall pay 500 EUR.", True),
             ("польский", "UMOWA O PRACĘ\nzawarta w dniu 1 marca. Pracownik zobowiązuje się do pracy.", True),
+            ("одна строка и полное имя", "Трудовой договор\nРаботник Образцов Далер Саидович принимается сварщиком с окладом 80 000 руб.", True),
+            ("одна строка в вакансии", "Требуется повар, оклад 60 000 руб.\nОформление\nТрудовой договор\nСрок действия контракта 1 год", False),
+            ("вопрос о договоре", "Трудовой договор\nчто должно быть в нём написано, чтобы меня не обманули?", False),
             ("вакансия с договором", "Требуются упаковщики в Польшу. Официальный трудовой договор, umowa o pracę. Зарплата 30 злотых в час. Работодатель предоставляет жильё.", False),
             ("условия списком", "Склад в Германии\nКонтракт на 2 года\nРаботник обязан иметь паспорт ЕС\nОплата 14 евро в час", False),
             ("обычная вакансия", "Повар в Дубай, зарплата 3000 AED, контракт на 2 года, виза за счёт компании", False)):
         check(f"договор или вакансия: {name}", bot.simple.contract(text), want)
+
+
+def private():
+    """Договор текстом, беда после «Найти агентство» и таджикский вопрос о договоре."""
+    real = bot.ask_model, bot.judge, bot.about_contract, bot.pdf_ready, bot.telegram, bot.find_agency, bot.find_agency_tj
+    asked = []
+    bot.ask_model = lambda messages, **k: asked.append((messages, k)) or "Ответ"
+    bot.judge = lambda ad: asked.append((ad, {})) or "1 | a | Нормально | x"
+    text = "ТРУДОВОЙ ДОГОВОР\nРаботодатель: ООО «Образец». Работник: Образцов Далер Саидович обязуется работать сварщиком."
+    for tajik, words in ((False, bot), (True, bot.tj)):
+        for ready, want in ((True, words.CONTRACT_TEXT), (False, words.CONTRACT_PHOTO_OFF)):
+            bot.pdf_ready = lambda ready=ready: ready
+            check(f"договор текстом, tj={tajik}, оплачено={ready}", (bot.answer_text(text, 1, tajik)[0], asked), (want, []))
+    bot.telegram = lambda *a, **k: {}
+    bot.find_agency = bot.find_agency_tj = lambda name: "ПОИСК " + name
+    for lang, words, trouble, chat in (("ru", bot, "У меня забрали паспорт", 771), ("tj", bot.tj, "Паспортамро гирифтанд", 772)):
+        bot._lang[chat] = lang
+        for question, start in ((words.ASK_AGENCY, ""), ("", "/agency ")):
+            for said, search in ((trouble, False), ("Nordic Staffing", True)):
+                got = bot.reply_to(start + said, chat, question)[0]
+                check(f"{lang} беда важнее поиска: {start}{said}", (got.startswith("ПОИСК"), "900 800 800" in got), (search, not search))
+        bot.remember(chat, text, "ответ")
+        check(f"{lang} договор не остаётся в памяти разговора", ("Образцов" in str(bot.recall(chat)), bot.TEXT_HIDDEN in str(bot.recall(chat))), (False, True))
+    asked.clear()
+    bot.about_contract = lambda chat_id: ("", {"queue": ["платный"]})
+    bot.talk_tj("Маош дар шартнома чанд аст?", 1)
+    check("вопрос о договоре на таджикском видит только платный", bool(asked) and all(k.get("queue") == ["платный"] for _, k in asked), True)
+    bot.ask_model, bot.judge, bot.about_contract, bot.pdf_ready, bot.telegram, bot.find_agency, bot.find_agency_tj = real
 
 
 def photos():
@@ -156,7 +187,7 @@ def photos():
     bot.ask_judges("b")
     check("второй раз сразу платный", [p["model"] for _, p, _ in seen], [paid])
     check("цена не названа: так и записываем", bills, [(bot.MOST, None)] * 2)
-    for lost, want in ((False, 0), (True, bot.MOST / 5)):
+    for lost, want in ((False, 0), (True, bot.MOST * 0.4)):
         def fail(*a, lost=lost, **k):
             e = bot.BotError("ошибка")
             e.lost = lost
@@ -439,6 +470,11 @@ def green():
                   (texts.TITLES["Проверить"], True, True, True, False))
         for ad in ("Без предоплаты", "За визу 200 евро платит работодатель", "Предоплата не требуется"):
             check(f"{lang} хороший знак: {ad}", check_one(asks + ad).startswith(texts.TITLES["Нормально"]), True)
+        for code, ad in (("паспорт", "Паспорт остаётся у работодателя"), ("паспорт", "Паспорта хранятся в офисе компании"), ("паспорт", "Шиноснома дар назди корфармо мемонад"), ("паспорт", "Your passport is held by the company")):
+            got = check_one(asks + ad)
+            check(f"{lang} {ad}", (got.split("\n")[0], texts.CAREFUL[code] in got, ad in got, "🟢" in got), (texts.TITLES["Проверить"], True, True, False))
+        for ad in ("Паспорт остаётся у вас", "Компания не забирает паспорт", "Копия паспорта хранится в компании", "Вычет за жильё 100 евро"):
+            check(f"{lang} хороший знак: {ad}", check_one(asks + ad).startswith(texts.TITLES["Нормально"]), True)
         bot.judge = lambda ad: norm.format("нет", "PL").replace("Нормально", "Подозрительно")
         check(f"{lang} 🔴 остаётся", check_one(asks + "Предоплата за визу 200 евро").startswith(texts.TITLES["Подозрительно"]), True)
         bot.judge = lambda ad: norm.format("нет", "PL")
@@ -510,6 +546,7 @@ def main():
         check(f"бот отвечает: {name}", len(sent), 1)
     thanks()
     contracts()
+    private()
     green()
     photos()
     english()

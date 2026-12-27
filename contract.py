@@ -101,6 +101,8 @@ WORDS = {
     "failed": "Сравнить с вакансией сейчас не получилось. Сверьте сами зарплату, часы и жильё.",
     "send_ad": "Пришлите вакансию, по которой вас берут, и я сравню обещания с договором.",
     "harm": "Чем грозит.",
+    "lost": "Это место насторожило, но объяснить его не получилось.",
+    "lost_all": "Ещё одно место насторожило, но показать его не получилось. Перечитайте договор внимательно.",
     "stop": "Лучше не подписывайте, пока эти условия не уберут.",
     "never": "Лучше не подписывайте этот договор.",
     "yours": "Решение за вами.",
@@ -202,7 +204,8 @@ def same_place(a, b):
 
 
 def others(raw, risks, hide):
-    """Опасные места вне списка слов, самые опасные первыми. Пропущенная тема - это сбой, а место без цитаты не показываем."""
+    """Опасные места вне списка слов, самые опасные первыми. Пропущенная тема - это сбой.
+    Если модель объяснила место непонятно, оно не пропадает: бот показывает цитату и честно говорит, что объяснить не смог (lost)."""
     out = []
     for topic in TOPICS:
         if not isinstance(raw[topic], list):
@@ -212,9 +215,15 @@ def others(raw, risks, hide):
                 raise Unclear("не тот уровень")
             quote, title, harm, ask = (short(hide(r[key].strip(" «»\"“”„." if key == "quote" else " .")), limit) for key, limit in (("quote", 160), ("title", 110), ("harm", 220), ("ask", 200)))
             quote = re.sub(r"^\d+(\.\d+)*[.)]\s+", "", quote)
-            if len(re.findall(r"\w", quote)) < 6 or not all(re.search("[а-яё]{3}", text, re.I) for text in (title, harm, ask)) or STRANGE.search(" ".join((title, harm, ask))):
+            strange = STRANGE.search(" ".join((title, harm, ask))) is not None
+            if len(re.findall(r"\w", quote)) < 6:
+                quote = ""
+            elif any(x["quote"] and same_place(quote, x["quote"]) for x in (*(r for r in risks if r["code"] != "ПРОПУСК"), *out)):
                 continue
-            if any(same_place(quote, x["quote"]) for x in (*(r for r in risks if r["code"] != "ПРОПУСК"), *out)):
+            if not quote or strange or not all(re.search("[а-яё]{3}", text, re.I) for text in (title, harm, ask)):
+                if quote or not any(x.get("lost") and not x["quote"] for x in out):  # о местах без цитаты достаточно сказать один раз
+                    out.append({"red": r["level"] == "ОПАСНО" and bool(quote) and not strange, "page": int(r["page"]) if quote else 0, "quote": quote,
+                                "title": "", "harm": "", "ask": "", "lost": True})
                 continue
             out.append({"red": r["level"] == "ОПАСНО", "page": int(r["page"]), "quote": quote, "title": title, "harm": harm, "ask": ask})
     return sorted(out, key=lambda x: not x["red"])[:MAX_OTHER]
@@ -303,6 +312,18 @@ def shifts(text):
     return set(re.findall(r"\b[1-7]/[0-7]\b", text))
 
 
+def per(text):
+    """Часы вместе с периодом: «8 часов в день» и «8 часов в неделю» - это разное."""
+    found = re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:-?\s*час\w*|ч\b\.?|hours?)\s*(?:в|на|/|за|per|a)?\s*(ден|дня|сут|смен|недел|мес|day|week|month)", text, re.I)
+    return {n.replace(",", "."): {"дня": "ден", "сут": "ден", "смен": "ден", "day": "ден", "week": "недел", "month": "мес"}.get(p.lower(), p.lower()) for n, p in found}
+
+
+def at_most(text):
+    """Суммы, о которых сказано только «до»: «до 2000 €». «От 2000 до 3000» - это обычная вилка."""
+    text = re.sub(r"\bот\s+([\d\s.,]+?\D{0,6}?)\s*до\s+(?=\d)", r"\1 - ", text, flags=re.I)
+    return digits(" ".join(re.findall(r"(?:\bдо|\bup\s+to|\bне\s+более)\s+[$€£]?\s?(\d[\d \u00a0\u202f.,]*)", text, re.I)))
+
+
 def agree(name, ad, fact):
     """Можно ли верить модели, что зарплата или часы совпадают. При любом сомнении бот показывает оба условия.
 
@@ -310,12 +331,14 @@ def agree(name, ad, fact):
     if name == "ЧАСЫ":  # договор может быть подробнее вакансии, но обещанные числа в нём должны быть
         if shifts(ad) and shifts(fact) and shifts(ad) != shifts(fact):
             return False
+        if any(per(fact).get(n, period) != period for n, period in per(ad).items()):
+            return False
         return digits(ad) <= digits(fact) | ({"5"} if re.search(WEEKDAYS, fact, re.I) else set())
     if name != "ЗАРПЛАТА":
         return True
     ad, fact = (re.sub(r"\d+(?:-?го)? числ\w*", "", text) for text in (ad, fact))  # день выплаты - не деньги
     money, period = [currency(t) for t in (ad, fact)], [look(PERIOD, t) for t in (ad, fact)]
-    return digits(ad) == digits(fact) and look(TAX, ad) == look(TAX, fact) and (money[0] & money[1] or not all(money)) and \
+    return digits(ad) == digits(fact) and at_most(ad) == at_most(fact) and look(TAX, ad) == look(TAX, fact) and (money[0] & money[1] or not all(money)) and \
         (period[0] == period[1] or sorted(map(sorted, period)) == [[], ["месяц"]])  # если период не назван, обычно это месяц
 
 
@@ -403,6 +426,8 @@ def report(data, words=WORDS, found=(), compared=None):
 
     def other(x):
         where = f" ({words['page'].format(x['page'])})" if x["page"] else ""
+        if x.get("lost"):
+            return "- " + (words["lost"] + f" «{x['quote']}»{where}" if x["quote"] else words["lost_all"])
         return f"- {x['title']}. «{x['quote']}»{where}\n{words['harm']} {x['harm']}{'' if x['harm'].endswith('…') else '.'}"
 
     first = {}
@@ -445,7 +470,7 @@ def letter(data):
     codes = {r["code"] for r in data["risks"]}
     if "ВОЕННЫЙ" in codes:
         return None
-    asks = [ASKS[c] for c in RED if c in codes] + [x["ask"] for x in data["other"]] + [ASKS[c] for c in YELLOW if c in codes]
+    asks = [ASKS[c] for c in RED if c in codes] + [x["ask"] for x in data["other"] if x["ask"]] + [ASKS[c] for c in YELLOW if c in codes]
     gaps = [WORDS["names"][f].lower() for f in NEEDED if not data["facts"][f]] if data["kind"] != "ПОСРЕДНИК" else []
     if gaps:
         asks.append(f"вписать в договор то, чего там нет ({', '.join(gaps)})")
@@ -457,5 +482,5 @@ def notes(data):
     """Условия договора для разговора: по ним модель отвечает на вопросы."""
     lines = [f"{name}: {fact['text']}" for name, fact in data["facts"].items() if fact]
     lines += [f"ОПАСНО: {WORDS['codes'][r['code']]} Цитата: «{r['quote']}»" for r in data["risks"]]
-    lines += [f"{'ОПАСНО' if x['red'] else 'УТОЧНИТЬ'}: {x['title']}. {x['harm']} Цитата: «{x['quote']}»" for x in data.get("other", ())]
+    lines += [f"{'ОПАСНО' if x['red'] else 'УТОЧНИТЬ'}: {x['title'] or 'место без объяснения'}. {x['harm']} Цитата: «{x['quote']}»" for x in data.get("other", ()) if x["quote"]]
     return TAGS.sub("", "\n".join(lines))

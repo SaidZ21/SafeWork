@@ -200,6 +200,7 @@ CAREFUL = {
     "запрет": "Обойти запрет на въезд за деньги нельзя. Проверьте свой запрет в Миграционной службе.",
     "вложения": "Не вкладывайте свои деньги, чтобы получить работу.",
     "анкеты": "Узнайте точно, что нужно делать и от чьего имени. Не давайте свои фото и документы.",
+    "паспорт": "Паспорт всегда должен быть у вас. Не отдавайте его, работодателю хватит копии.",
     "курьер": "Не берите чужие деньги и не оформляйте на себя карты. Так людей втягивают в преступления.",
     "армия": "Похоже на военную службу. Ничего не подписывайте, пока не узнаете точно, куда вас берут.",
     "центры": "В Мьянме, Камбодже и Лаосе людей заманивают в мошеннические центры. Не выезжайте, пока не проверите компанию.",
@@ -406,7 +407,7 @@ def post_paid(key, payload, **options):
     try:
         answer = post_json(OPENROUTER + "/chat/completions", payload, {"Authorization": f"Bearer {key}"}, **options)
     except BotError as e:  # за отказ денег не берут, а если ответ не дошёл, могли и взять
-        stats.settle(taken, taken[1] / 5 if e.lost else 0)
+        stats.settle(taken, taken[1] * 0.4 if e.lost else 0)
         raise
     stats.settle(taken, (answer.get("usage") or {}).get("cost") if isinstance(answer, dict) else None)
     return answer
@@ -779,9 +780,14 @@ def partial():
     return getattr(_found, "partial", False)
 
 
-def money_ahead(ad):
-    """Фраза, где с человека просят деньги за визу или оформление, или None. Модель может её пропустить, поэтому перед 🟢 проверяет и код."""
-    return next((hide_personal(part).replace("«", "").replace("»", "") for code, part in simple.signs(ad) if code == "деньги"), None)
+def danger(ad, texts):
+    """(фраза из объявления, что про неё спросить, совет) или None. Модель может пропустить опасное, поэтому перед 🟢 объявление проверяет и код.
+    Вычет из зарплаты бывает и у честных фирм, он зелёному не мешает."""
+    for code, part in simple.signs(ad):
+        if code != "вычет":
+            quote = texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", ""))
+            return (quote, texts.ASK_MONEY) if code == "деньги" else (quote + " " + texts.CAREFUL[code], None)
+    return None
 
 
 def ask_judges(prompt):
@@ -877,9 +883,9 @@ def check_ad(ad):
     one = verdict == "Нормально" and ONE in answer
     unknown = verdict != "Подозрительно" and unconfirmed(agency, country, ad)
     note, unfinished = ONE_NOTE if one else None, False
-    money = money_ahead(ad) if verdict == "Нормально" else None
-    if money:
-        verdict, reasons, note = "Проверить", [ASK_MONEY], QUOTE.format(money)
+    found = danger(ad, sys.modules[__name__]) if verdict == "Нормально" else None
+    if found:
+        verdict, note, reasons = "Проверить", found[0], [found[1]] if found[1] else []
     elif verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
@@ -951,6 +957,8 @@ def own_words(text):
 
 def answer_text(text, chat_id, tajik=False):
     """Ответ на сообщение и текст, который нужно запомнить для разговора."""
+    if simple.contract(text) and not urgent(text):  # в договоре имя и адрес человека, обычным моделям такой текст не отправляем
+        return ((tj if tajik else sys.modules[__name__]).CONTRACT_TEXT if pdf_ready() else (tj if tajik else sys.modules[__name__]).CONTRACT_PHOTO_OFF), TEXT_HIDDEN
     link = links.find_link(text)
     if not link or urgent(text):  # о беде могли написать рядом со ссылкой
         return (talk_tj if tajik else talk)(text, chat_id), text
@@ -1186,6 +1194,9 @@ READ_CONTRACT_PHOTOS = """Это фото страниц одного догов
 Прежде всего заполни unreadable_pages. Для каждого фото посмотри, видны ли левый и правый край листа и кончаются ли строки целыми словами. Если хотя бы одна строка обрезана краем фото, размыта, засвечена или закрыта пальцем, эта страница прочитана не полностью, посчитай её, даже если смысл понятен. Пропущенные слова не додумывай.
 Имя, номер паспорта, адрес или счёт человек мог закрыть специально. Это не пропуск, такая страница считается прочитанной.
 Если среди фото есть вакансия или переписка, условия из них не бери. Если договора среди фото нет, а есть только вакансия, в document напиши ВАКАНСИЯ."""
+CONTRACT_TEXT = "Похоже, это текст договора. Договоры я проверяю только по фото или PDF, поэтому этот текст не проверял и моделям ИИ не отправлял. " \
+                "Сфотографируйте все страницы и пришлите вместе, до 10 фото, или отправьте PDF. Закройте на них номер паспорта и адрес. Если это вакансия, пришлите её скриншотом."
+TEXT_HIDDEN = "(человек прислал текст договора, его содержание не сохранено)"
 PDF_WAIT = "Читаю договор, это займёт до минуты."
 PDF_ERRORS = {
     "empty": "Не получилось разобрать текст в этом файле. Пришлите PDF почётче.",
@@ -1310,11 +1321,12 @@ def check_contract(read, errors, words, tajik, chat_id, message_id):
         return errors[e.code]
     if data["kind"] not in contract.CONTRACTS:
         return errors[{"ВАКАНСИЯ": "ad", "ЛИЧНЫЙ": "document", "ПУСТО": "empty"}.get(data["kind"], "other")]
+    data["id"] = str(message_id or "")  # по нему кнопка «Готовое сообщение» узнаёт свой договор
     before = known(chat_id) or {}
     done, found = compare(data, before["ad"]) if before.get("ad") else (None, ())
     stats.keep(chat_id, before.get("epoch", 0), contract=data)
     _found.country, _found.verdict = data["country"] if data["country"] in COUNTRY_INFO else None, CONTRACT
-    _found.letter = bool(contract.letter(data))
+    _found.letter = "letter:" + data["id"] if contract.letter(data) else None
     return contract.report(data, words, found, done)
 
 
@@ -1458,8 +1470,8 @@ def check_ad_tj(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     unknown, alone = verdict != "Подозрительно" and unconfirmed(agency, country, ad), False  # alone - других вопросов нет
     unfinished = False
-    money = money_ahead(ad) if verdict == "Нормально" else None
-    if money:
+    found = danger(ad, tj) if verdict == "Нормально" else None
+    if found:
         verdict, alone = "Проверить", True
     elif verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
@@ -1477,8 +1489,8 @@ def check_ad_tj(ad):
     _found.country, _found.verdict = country, verdict
     stop = verdict == "Подозрительно" and STOP & set(codes)
     blocks = [tj.TITLES[verdict]] + (not_checked(agency, country, ad, tajik=True) if verdict == "Нормально" else [])
-    if money:
-        blocks += [tj.QUOTE.format(money), tj.SUBTITLES[verdict] + "\n- " + tj.ASK_MONEY]
+    if found:
+        blocks += [found[0]] + ([tj.SUBTITLES[verdict] + "\n- " + found[1]] if found[1] else [])
     elif codes is None:
         blocks.append(tj.PART_NOTE if unfinished else tj.ONE_NOTE)
     elif verdict != "Нормально" and not alone:
@@ -1527,8 +1539,8 @@ def talk_tj(text, chat_id):
         return tj.SMALL_TALK[simple.small_talk(text)]
     if looks_like_ad(text):
         return check_ad_tj(text)
-    try:
-        answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}]).strip()
+    try:  # после договора вопросы о нём видит только платный Gemini, как и на русском
+        answer = ask_model([{"role": "system", "content": CHAT_TJ}, {"role": "user", "content": hide_personal(text)}], **about_contract(chat_id)[1]).strip()
     except BotError:
         return without_model(text, tajik=True)
     found = re.match(r"\W*(\w+)[\s|:*-]*(.*)", answer)
@@ -1568,9 +1580,11 @@ def menu_tj(text, chat_id, question):
     if not (urgent(text) or allowed(chat_id)):
         return tj.TOO_MANY, MAIN_TJ
     telegram("sendChatAction", chat_id=chat_id, action="typing")
-    if command == "/agency" or (question == tj.ASK_AGENCY and len(text) <= 80 and not links.find_link(text)):
-        answer = find_agency_tj(rest if command == "/agency" else text)
+    name = rest if command == "/agency" else text if question == tj.ASK_AGENCY and len(text) <= 80 and not links.find_link(text) else ""
+    if name and not urgent(name):
+        answer = find_agency_tj(name)
     else:
+        text = name or text
         answer, text = answer_text(text, chat_id, tajik=True)
     remember(chat_id, text, answer)
     return answer, MAIN_TJ
@@ -1610,6 +1624,8 @@ def known(chat_id):
 
 
 def remember(chat_id, text, answer):
+    if simple.contract(text) and not text.startswith(PAGE):  # иначе договор ушёл бы обычной модели вместе с памятью разговора
+        text = TEXT_HIDDEN
     turns = (recall(chat_id) + [{"role": "user", "content": hide_personal(text)[:3000]},
                                 {"role": "assistant", "content": answer[:1500]}])[-HISTORY:]
     if not stats.database():
@@ -1815,11 +1831,11 @@ def reply_to(text, chat_id, question=""):
     if not (urgent(text) or allowed(chat_id)):
         return TOO_MANY, MAIN
     telegram("sendChatAction", chat_id=chat_id, action="typing")
-    if command == "/agency":
-        answer = find_agency(rest)
-    elif question == ASK_AGENCY and len(text) <= 80 and not links.find_link(text):
-        answer = find_agency(text)
+    name = rest if command == "/agency" else text if question == ASK_AGENCY and len(text) <= 80 and not links.find_link(text) else ""
+    if name and not urgent(name):  # после кнопки «Найти агентство» человек мог написать и о беде
+        answer = find_agency(name)
     else:
+        text = name or text
         answer, text = answer_text(text, chat_id)
     remember(chat_id, text, answer)
     return answer, MAIN
@@ -1866,7 +1882,7 @@ def buttons(tajik):
     words, lang = (tj, "tj") if tajik else (sys.modules[__name__], "ru")
     rows = []
     if _found.verdict == CONTRACT and getattr(_found, "letter", None):
-        rows.append([{"text": words.LETTER, "callback_data": f"letter::{lang}"}])
+        rows.append([{"text": words.LETTER, "callback_data": f"{_found.letter}:{lang}"}])
     if _found.country in COUNTRY_INFO:
         text = tj.RULES.format(tj.COUNTRY_NAMES[_found.country]) if tajik else f"Правила для {COUNTRY_OF[_found.country]}"
         rows.append([{"text": f"{FLAGS[_found.country]} {text}", "callback_data": f"rules:{_found.country}:{lang}"}])
@@ -1897,6 +1913,8 @@ def press(query):
                  link_preview_options={"is_disabled": True})
         elif kind == "letter":
             data = (stats.kept(chat["id"]) or {}).get("contract")
+            if data and data.get("id", "") != value:  # с тех пор прислали другой договор, чужое письмо не показываем
+                data = None
             send(chat_id=chat["id"], text=data and contract.letter(data) or (tj if lang == "tj" else sys.modules[__name__]).LETTER_GONE)
         elif kind == "pick":
             send(chat_id=chat["id"], text=tj.PICK_ASK if lang == "tj" else PICK_ASK, reply_markup=COUNTRIES_TJ if lang == "tj" else COUNTRIES)

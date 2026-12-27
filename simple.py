@@ -29,6 +29,8 @@ SIGNS = [
     ("курьер", r"(?:забирать|забрать|передавать|получать|возить)\s+(?:\w+\s+){0,2}(?:конверт\w*|(?:наличн\w*|деньги)\s+(?:у|от)\b)|лифофа\w*|карт[уы]\s+на\s+(?:себя|сво[её])|обнал\w*|\bдроп(?:ы|ов|ам)?\b"),
     ("армия", r"\bсво\b|военн\w+\s+(?:контракт|служб)\w*|контракт\w*\s+с\s+(?:мо\b|минобороны)|новы[ехм]+\s+территори\w+|минтақа\w*\s+нав|зон[аеуы]\s+боевых|\bбпла\b|спецконтракт\w*|списани\w+\s+долгов|единовременн\w+\W[^.\n]{0,15}\d[\s\xa0]?\d{3}[\s\xa0]?000|в\s+тыл\b"),
     ("центры", r"(?:оператор\w*|крипт\w*|чат\w*|колл-?\s?центр\w*|онлайн-?\s?казино)[^.\n]{0,80}(?:мьянм|мянма|камбодж|лаос)\w*|(?:мьянм|мянма|камбодж|лаос)\w*[^.\n]{0,80}(?:оператор|крипт|чат\b|колл-?\s?центр|онлайн-?\s?казино)\w*"),
+    ("паспорт", r"(?<!копия )(?<!копию )\b(?:паспорт|шиноснома)\w*(?:(?!\bне\b)[^.,;!?\n]){0,40}\b(?:останет\w*|оста[её]тся|хран[ия]т\w*|находит\w*|будет|сда[её]\w*|сдать|отдать|переда[её]\w*|забира\w*)\s+(?:\w+\s+){0,3}(?:работодател|компани|фирм|хозя|начальник|агентств|офис)\w*"
+                r"|(?:работодател|компани|фирм|хозя|агентств)\w*\s+(?:(?!не\b)\w+\s+){0,2}(?:забира|хранит|держит)\w*\s+(?:(?!копи)\w+\s+){0,2}паспорт\w*|шиноснома\w*[^.,;!?\n]{0,40}(?:корфармо|ширкат)\w*[^.,;!?\n]{0,20}(?:мемонад|нига[ҳх]|мегирад)"),
     ("задания", r"(?:ставить|ставь|ставите|за)\s+лайк\w*|лайк\s+мемон\w*|пополни\w*\s+баланс\w*|балансро\s+пур|задани\w+\s+(?:за\s+деньги|с\s+телефона)|(?:писать|за)\s+отзыв\w*"),
 ]
 # то же на английском: вакансии из Дубая, Катара или Англии часто присылают на нём
@@ -45,6 +47,7 @@ SIGNS_EN = {
     "армия": r"\bmilitary\s+(?:contract|service)\b|\bministry\s+of\s+defen[cs]e\b|\bcombat\s+zone\b",
     "центры": r"\b(?:crypto\w*|chat|customer\s+(?:service|support)|call\s+cent(?:er|re)|online\s+(?:casino|gaming)|typing|typist)\b[^.\n]{0,80}\b(?:myanmar|cambodia|laos|golden\s+triangle|mae\s+sot|sihanoukville)\b"
               r"|\b(?:myanmar|cambodia|laos|golden\s+triangle|mae\s+sot|sihanoukville)\b[^.\n]{0,80}\b(?:crypto\w*|chat|customer\s+(?:service|support)|call\s+cent(?:er|re)|online\s+(?:casino|gaming)|typing|typist)\b",
+    "паспорт": r"\bpassports?\b[^.,;!?\n]{0,30}\b(?:kept|held|retained|collected|stored)\s+(?:by|with|at)\s+(?:the\s+|our\s+)?(?:employer|company|agency|office)\b|\b(?:employer|company|agency)\s+(?:will\s+)?(?:keeps?|holds?|retains?)\s+(?:\w+\s+){0,2}passports?\b",
     "задания": r"\b(?:like|rate|review)\s+(?:\w+\s+){0,2}(?:videos?|posts?|hotels?|products?|pages?)\b[^.\n]{0,60}(?:\$|\bearn|\bpaid|\bper\s+day)|\b(?:top\s?up|recharge)\s+(?:your\s+)?(?:balance|account|wallet)\b",
 }
 SIGNS = [(code, re.compile(words + "|" + SIGNS_EN[code], re.I)) for code, words in SIGNS]
@@ -293,10 +296,22 @@ CONTRACT = [re.compile(words, re.I) for words in (
 )]
 
 
+ON_SITES = re.compile(r"срок\s+действия\s+(?:договора|контракта)|^\W*трудовой\s+договор\W*$", re.I | re.M)  # так пишут и на сайтах вакансий
+
+
 def contract_signs(text):
-    return sum(bool(words.search(text)) for words in CONTRACT)
+    """Сколько примет договора в тексте. То, что бывает и в вакансиях, вместе считается за одну."""
+    plain = ON_SITES.sub(lambda m: m[0] if m[0].strip().isupper() else " ", text)
+    return sum(bool(words.search(plain)) for words in CONTRACT) + (plain != text)
+
+
+# имя с отчеством: «Иванов Иван Иванович», «Рахимов Далер Саидович», «Каримова Нигина Рустамзода»
+FULL_NAME = re.compile(r"\b[А-ЯЁҒӢҚӮҲҶ][\w-]+\s+[А-ЯЁҒӢҚӮҲҶ][\w-]+\s+[А-ЯЁҒӢҚӮҲҶ]\w+(?:вич|вна|зода|ов|ова|заде|угли|кызы)\b")
+CONTRACT_HEAD = re.compile(r"\W*(?:трудовой\s+|срочный\s+)*(?:договор|контракт|шартнома\w*|umowa|smlouva|arbeitsvertrag|(?:employment|labou?r)\s+(?:contract|agreement))\b", re.I)
 
 
 def contract(text):
-    """Похоже ли на договор, а не на вакансию."""
-    return contract_signs(text) >= 2
+    """Похоже ли на договор, а не на вакансию. Одного признака мало: «Оформление: трудовой договор» пишут и в вакансиях.
+    Но если рядом полное имя человека или текст с этого начинается, это уже договор, и обычным моделям его показывать нельзя."""
+    signs = contract_signs(text)
+    return signs >= 2 or signs == 1 and bool(CONTRACT_HEAD.match(text) and len(text) >= 60 and "?" not in text or FULL_NAME.search(text))
