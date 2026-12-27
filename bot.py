@@ -1852,6 +1852,16 @@ def send(**params):
         telegram("sendMessage", **params)
 
 
+def pieces(text, size=4000):
+    """Длинный ответ частями: больше 4096 знаков в одном сообщении Telegram не принимает. Делим между абзацами, а не посреди слова."""
+    out = []
+    while len(text) > size:
+        cut = next((at for at in (text.rfind(gap, size // 4, size) for gap in ("\n\n", "\n", " ")) if at > 0), size)
+        out.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    return out + [text] if text else out
+
+
 def bold(text):
     """Разметка заголовков. Telegram считает позиции в единицах UTF-16, поэтому смайлик занимает две."""
     out, at = [], 0
@@ -1976,7 +1986,7 @@ def handle(message):
     if _found.verdict or _found.country or _found.ask:
         markup = buttons(markup == MAIN_TJ)
     try:
-        parts = [answer[i:i + 4000] for i in range(0, len(answer), 4000)]
+        parts = pieces(answer)
         for part in parts:  # кнопки только под последней частью
             send(chat_id=chat_id, text=part, entities=bold(part), link_preview_options={"is_disabled": True},
                  **({"reply_markup": markup} if part is parts[-1] else {}))

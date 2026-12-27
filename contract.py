@@ -16,7 +16,8 @@ RED = ("ВОЕННЫЙ", "ПАСПОРТ", "ДОЛГ", "ШТРАФ", "ЗАДЕР
 YELLOW = ("ПРОПУСК", "ЗАМЕНА", "ВЫЧЕТЫ", "ГРАФИК", "ИСПЫТАНИЕ")
 PLACES = ("TJ", "KR", "RU", "DE", "AE", "UK", "PL", "NO", "CZ", "LT", "CN", "НЕТ")
 # темы, по которым модель проверяет договор помимо списка выше. На каждую она должна ответить, даже если опасного нет
-TOPICS = ("unpaid", "early_exit", "way_home", "money_out", "company_decides", "bans", "vague", "access", "takes_back")
+TOPICS = ("unpaid", "early_exit", "way_home", "money_out", "company_decides", "bans", "vague", "access", "impossible", "versions", "takes_back")
+PAIRS = TOPICS[-3:]       # опасность видна, только если прочитать два места договора вместе, поэтому цитат тоже две
 MAX_OTHER = 7             # больше на телефоне не прочитать, самые опасные идут первыми
 ANSWERS = {"СОВПАДАЕТ": "same", "ОТЛИЧАЕТСЯ": "differs", "НЕЛЬЗЯ СРАВНИТЬ": "unclear", "НЕТ": "absent"}
 
@@ -31,7 +32,7 @@ FORM = box(document={"type": "string", "enum": list(KINDS)}, unreadable_pages=WH
            country={"type": "string", "enum": list(PLACES)},
            facts=box(**{key: box(text={**TEXT, "description": "Перевод на русский язык или НЕТ"}, page=WHOLE) for key in KEYS}),
            risks={"type": "array", "items": box(code={"type": "string", "enum": list(RED + YELLOW)}, page=WHOLE, quote=TEXT)},
-           other=box(**{topic: {"type": "array", "items": box(quote=TEXT, page=WHOLE, title=TEXT, harm=TEXT, ask=TEXT,
+           other=box(**{topic: {"type": "array", "items": box(quote=TEXT, page=WHOLE, **({"quote2": TEXT, "page2": WHOLE} if topic in PAIRS else {}), title=TEXT, harm=TEXT, ask=TEXT,
                                                               level={"type": "string", "enum": ["ОПАСНО", "УТОЧНИТЬ"]})} for topic in TOPICS}))
 COMPARE_FORM = box(same_job={"type": "string", "enum": ["ДА", "НЕТ"]},
                    terms=box(**{key: box(vacancy=TEXT, answer={"type": "string", "enum": list(ANSWERS)}) for key, name in KEYS.items() if name in COMPARED}))
@@ -101,6 +102,7 @@ WORDS = {
     "failed": "Сравнить с вакансией сейчас не получилось. Сверьте сами зарплату, часы и жильё.",
     "send_ad": "Пришлите вакансию, по которой вас берут, и я сравню обещания с договором.",
     "harm": "Чем грозит.",
+    "and": "и",
     "lost": "Это место насторожило, но объяснить его не получилось.",
     "lost_all": "Ещё одно место насторожило, но показать его не получилось. Перечитайте договор внимательно.",
     "stop": "Лучше не подписывайте, пока эти условия не уберут.",
@@ -206,27 +208,31 @@ def same_place(a, b):
 def others(raw, risks, hide):
     """Опасные места вне списка слов, самые опасные первыми. Пропущенная тема - это сбой.
     Если модель объяснила место непонятно, оно не пропадает: бот показывает цитату и честно говорит, что объяснить не смог (lost)."""
-    out = []
+    out, known = [], [r["quote"] for r in risks if r["code"] != "ПРОПУСК"]
     for topic in TOPICS:
         if not isinstance(raw[topic], list):
             raise Unclear("тема не списком")
         for r in raw[topic]:
             if r["level"] not in ("ОПАСНО", "УТОЧНИТЬ"):
                 raise Unclear("не тот уровень")
-            quote, title, harm, ask = (short(hide(r[key].strip(" «»\"“”„." if key == "quote" else " .")), limit) for key, limit in (("quote", 160), ("title", 110), ("harm", 220), ("ask", 200)))
-            quote = re.sub(r"^\d+(\.\d+)*[.)]\s+", "", quote)
+            title, harm, ask = (short(hide(r[key].strip(" .")), limit) for key, limit in (("title", 110), ("harm", 220), ("ask", 200)))
+            quotes = [(re.sub(r"^\d+(\.\d+)*[.)]\s+", "", short(hide(r[q].strip(" «»\"“”„.")), 160)), int(r[p])) for q, p in (("quote", "page"), ("quote2", "page2"))[:2 if topic in PAIRS else 1]]
+            quotes = [q for q in quotes if len(re.findall(r"\w", q[0])) >= 6]
+            if len(quotes) == 2 and same_place(quotes[0][0], quotes[1][0]) and topic != "versions":
+                quotes.pop()
+            quote, page = quotes[0] if quotes else ("", 0)
             strange = STRANGE.search(" ".join((title, harm, ask))) is not None
-            if len(re.findall(r"\w", quote)) < 6:
-                quote = ""
-            elif any(x["quote"] and same_place(quote, x["quote"]) for x in (*(r for r in risks if r["code"] != "ПРОПУСК"), *out)):
+            if quotes and all(any(same_place(q, old) for old in known) for q, _ in quotes):  # о паре мест говорим, если хотя бы одно из них новое
                 continue
+            known += [q for q, _ in quotes]
             if not quote or strange or not all(re.search("[а-яё]{3}", text, re.I) for text in (title, harm, ask)):
                 if quote or not any(x.get("lost") and not x["quote"] for x in out):  # о местах без цитаты достаточно сказать один раз
-                    out.append({"red": r["level"] == "ОПАСНО" and bool(quote) and not strange, "page": int(r["page"]) if quote else 0, "quote": quote,
+                    out.append({"red": r["level"] == "ОПАСНО" and bool(quote) and not strange, "page": page, "quote": quote,
                                 "title": "", "harm": "", "ask": "", "lost": True})
                 continue
-            out.append({"red": r["level"] == "ОПАСНО", "page": int(r["page"]), "quote": quote, "title": title, "harm": harm, "ask": ask})
-    return sorted(out, key=lambda x: not x["red"])[:MAX_OTHER]
+            out.append({"red": r["level"] == "ОПАСНО", "page": page, "quote": quote, "title": title, "harm": harm, "ask": ask,
+                        **({"quote2": quotes[1][0], "page2": quotes[1][1]} if len(quotes) == 2 else {})})
+    return sorted(out, key=lambda x: (not x["red"], "quote2" not in x))[:MAX_OTHER]  # пару мест человек сам не заметит, она важнее
 
 
 def short(text, limit):
@@ -428,6 +434,8 @@ def report(data, words=WORDS, found=(), compared=None):
         where = f" ({words['page'].format(x['page'])})" if x["page"] else ""
         if x.get("lost"):
             return "- " + (words["lost"] + f" «{x['quote']}»{where}" if x["quote"] else words["lost_all"])
+        if x.get("quote2"):
+            where += f" {words['and']} «{x['quote2']}»" + (f" ({words['page'].format(x['page2'])})" if x["page2"] else "")
         return f"- {x['title']}. «{x['quote']}»{where}\n{words['harm']} {x['harm']}{'' if x['harm'].endswith('…') else '.'}"
 
     first = {}
@@ -482,5 +490,5 @@ def notes(data):
     """Условия договора для разговора: по ним модель отвечает на вопросы."""
     lines = [f"{name}: {fact['text']}" for name, fact in data["facts"].items() if fact]
     lines += [f"ОПАСНО: {WORDS['codes'][r['code']]} Цитата: «{r['quote']}»" for r in data["risks"]]
-    lines += [f"{'ОПАСНО' if x['red'] else 'УТОЧНИТЬ'}: {x['title'] or 'место без объяснения'}. {x['harm']} Цитата: «{x['quote']}»" for x in data.get("other", ()) if x["quote"]]
+    lines += [f"{'ОПАСНО' if x['red'] else 'УТОЧНИТЬ'}: {x['title'] or 'место без объяснения'}. {x['harm']} Цитата: «{x['quote']}»{' и «' + x['quote2'] + '»' if x.get('quote2') else ''}" for x in data.get("other", ()) if x["quote"]]
     return TAGS.sub("", "\n".join(lines))

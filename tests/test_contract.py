@@ -45,7 +45,7 @@ def answer(kind="ТРУДОВОЙ", risks=(), unread=0, country="NO", other=None
     return json.dumps({"document": kind, "unreadable_pages": unread, "country": country,
                        "facts": {key: {"text": facts[name], "page": 0 if facts[name] == "НЕТ" else 1} for key, name in contract.KEYS.items()},
                        "risks": [{"code": code, "page": 2, "quote": quote} for code, quote in risks],
-                       "other": {topic: (other or {}).get(topic, []) for topic in contract.TOPICS}}, ensure_ascii=False)
+                       "other": {topic: [{"quote2": "", "page2": 0, **x} if topic in contract.PAIRS else x for x in (other or {}).get(topic, [])] for topic in contract.TOPICS}}, ensure_ascii=False)
 
 
 def compared(same="ДА", **words):
@@ -158,6 +158,18 @@ def places():
     check("готовое сообщение", text.startswith("Здравствуйте!") and "1. Убрать плату за уход с работы" in text and "2. Указать отдельную оплату" in text and "«" not in text, text)
     check("на военный договор сообщения нет", contract.letter(contract.parse(answer(risks=[("ВОЕННЫЙ", "приказы командира части")]))) is None)
     check("просит вписать зарплату", "вписать в договор то, чего там нет (зарплата)".lower() in contract.letter(contract.parse(answer(ЗАРПЛАТА="НЕТ"))).lower())
+    pair = {**place(quote="табель открывают в 12:00 второго рабочего дня", page=6), "quote2": "замечания принимают до 18:00 первого рабочего дня", "page2": 7}
+    got = contract.parse(answer(other={"company_decides": [place(quote="замечания принимают до 18:00 первого рабочего дня", page=7)], "impossible": [pair]}))
+    text = contract.report(got)
+    check("видны оба места и страницы", "«табель открывают в 12:00 второго рабочего дня» (стр. 6) и «замечания принимают до 18:00 первого рабочего дня» (стр. 7)" in text, text)
+    check("два места вместе важнее одного", "quote2" in got["other"][0] and len(got["other"]) == 2, got["other"])
+    check("на таджикском тоже оба", "(саҳ. 6) ва «замечания" in contract.report(got, tj.CONTRACT), contract.report(got, tj.CONTRACT))
+    check("оба места попадают в разговор", "второго рабочего дня» и «замечания" in contract.notes(got), contract.notes(got))
+    got = contract.parse(answer(other={"impossible": [pair], "takes_back": [{**pair, "quote": pair["quote2"], "quote2": pair["quote"]}]}))
+    check("та же пара наоборот не повторяется", len(got["other"]) == 1, got["other"])
+    got = contract.parse(answer(other={"versions": [{**pair, "quote2": ""}]}))
+    check("второй цитаты нет, показываем одну", "quote2" not in got["other"][0] and " и «" not in contract.report(got), contract.report(got))
+    check("личное скрыто и во второй цитате", "1234567" not in contract.report(contract.parse(answer(other={"versions": [{**pair, "quote2": "паспорт № AB1234567 хранит фирма"}]}), bot.hide_personal)))
     many = contract.parse(answer(other={t: [place(quote=f"{t} пункт договора первый"), place(quote=f"{t} пункт договора второй", level="УТОЧНИТЬ")] for t in contract.TOPICS}))
     check("не больше семи мест", len(many["other"]) == contract.MAX_OTHER and all(x["red"] for x in many["other"]))
     check("личное в этих местах скрыто", "1234567" not in contract.report(contract.parse(answer(other={"access": [place(quote="паспорт № AB1234567 хранит фирма")]}), bot.hide_personal)))

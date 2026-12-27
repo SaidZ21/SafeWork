@@ -544,6 +544,10 @@ def main():
         sent.clear()
         bot.handle({"chat": {"id": 1, "type": "private"}, **m})
         check(f"бот отвечает: {name}", len(sent), 1)
+    for text in ("абзац из нескольких слов. " * 9 + "\n\n") * 40, "строка\n" * 1500, "слово " * 1500, "а" * 9000, "коротко", "к" * 4000:
+        got = bot.pieces(text)
+        check(f"длинный ответ частями: {text[:12]!r} {len(text)}", (max(map(len, got)) <= 4000, "".join("".join(got).split()) == "".join(text.split()), all(p.strip() == p for p in got[:-1])), (True, True, True))
+    check("делим между абзацами", all(p.endswith("слов.") and p.startswith("абзац") for p in bot.pieces(("абзац из нескольких слов. " * 9 + "\n\n") * 40)[:-1]), True)
     thanks()
     contracts()
     private()
