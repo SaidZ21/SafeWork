@@ -102,6 +102,7 @@ python bot.py
 | [`contract.py`](../contract.py), [`prompt_contract.md`](../prompt_contract.md) | Проверка договора и сравнение с вакансией |
 | [`results/evaluate_contracts.py`](../results/evaluate_contracts.py), [`data/contracts/`](../data/contracts/) | Проверка на придуманных договорах: образцы, правильные ответы и результаты |
 | [`simple.py`](../simple.py) | Узнаёт по словам беду и условия, про которые стоит спросить, без модели |
+| [`rules.py`](../rules.py), [`data/rules.json`](../data/rules.json) | Правила по странам с официальным источником, датой сверки и сроком. Могут сделать оценку строже, но не мягче |
 | [`links.py`](../links.py) | Безопасно открывает ссылку и достаёт текст вакансии |
 | [`stats.py`](../stats.py), [`tests/test_stats.py`](../tests/test_stats.py) | Анонимный счётчик посетителей, память разговора и тест |
 | [`texts_tj.py`](../texts_tj.py) | Готовые тексты бота на таджикском |
