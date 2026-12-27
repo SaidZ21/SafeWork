@@ -43,7 +43,9 @@ class handler(BaseHTTPRequestHandler):
         if missing:
             return self.answer(500, "Не заданы переменные: " + ", ".join(missing) +
                                ". Добавьте их в Settings - Environment Variables и сделайте Redeploy.")
-        host = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or self.headers.get("Host", "")
+        host = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or ("" if os.environ.get("VERCEL") else self.headers.get("Host", ""))
+        if not host:  # чужому заголовку Host верить нельзя: сообщения людей ушли бы на посторонний адрес
+            return self.answer(500, "Не знаю адрес сайта")
         try:
             name = bot.telegram("getMe")["username"]
             bot.telegram("setWebhook", url=f"https://{host}/api", secret_token=secret(),
@@ -65,12 +67,21 @@ class handler(BaseHTTPRequestHandler):
             if album:  # сообщения одного чата Telegram отдаёт по очереди: следующее фото придёт только после ответа на это
                 self.answer(200, "ok")
                 self.wfile.flush()
-            if update["update_id"] not in _seen:
-                _seen.append(update["update_id"])
+            number = update["update_id"]
+            state = stats.claim(number) or ("done" if number in _seen else "new")
+            if state == "busy" and not album:  # отвечает другой сервер. Если у него не выйдет, Telegram пришлёт сообщение ещё раз
+                return self.answer(503, "ещё отвечаю")
+            if state == "new":
+                _seen.append(number)
+                done = True
                 if message.get("chat", {}).get("type") == "private":
-                    bot.handle(message)
+                    done = bot.handle(message) is not False
                 elif update.get("callback_query"):
                     bot.press(update["callback_query"])
+                stats.finish(number, done)
+                if not done and not album:
+                    _seen.remove(number)
+                    return self.answer(503, "ответ не дошёл")
         except (ValueError, KeyError, AttributeError) as e:
             print(f"непонятный запрос: {e.__class__.__name__}", file=sys.stderr)
         if not album:

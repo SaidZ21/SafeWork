@@ -125,7 +125,7 @@ def forget(chat_id):
         return True
     try:
         epoch = "sw:epoch:" + fingerprint(chat_id)
-        run([["INCR", epoch], ["EXPIRE", epoch, DAY], ["DEL"] + names(chat_id)], timeout=5)
+        run([["INCR", epoch], ["EXPIRE", epoch, DAY], ["DEL", "sw:out:" + fingerprint(chat_id)] + names(chat_id)], timeout=5)
         return True
     except Exception as e:
         print(f"память разговора: {e.__class__.__name__}", file=sys.stderr)
@@ -146,6 +146,45 @@ def reserve(chat_id, message_id, what, per_person, per_day):
     except Exception as e:
         print(f"лимит {what}: {e.__class__.__name__}", file=sys.stderr)
         return "down"
+
+
+def put_out(chat_id, message_id, parts, markup):
+    """Ответ готов, но Telegram его не принял. Храним 10 минут и отдадим, когда сообщение придёт повторно: второй раз договор не проверяем."""
+    if not database():
+        return False
+    try:
+        return run([["SET", "sw:out:" + fingerprint(chat_id), json.dumps([message_id, parts, markup], ensure_ascii=False), "EX", 600]], timeout=3)[0] == "OK"
+    except Exception as e:
+        print(f"неотправленное: {e.__class__.__name__}", file=sys.stderr)
+        return False
+
+
+def take_out(chat_id, message_id):
+    """[части ответа, кнопки], если ответ на это сообщение уже готов, или None."""
+    if not database():
+        return None
+    key = "sw:out:" + fingerprint(chat_id)
+    try:
+        saved = json.loads(run([["GET", key]], timeout=3)[0] or "[0]")
+        if saved[0] != message_id or not message_id:
+            return None
+        run([["DEL", key]], timeout=3)
+        return saved[1:]
+    except Exception as e:
+        print(f"неотправленное: {e.__class__.__name__}", file=sys.stderr)
+        return None
+
+
+def checks_today(chat_id):
+    """Сколько сообщений человек прислал моделям за сутки, вместе с этим. 0, если базы нет: сбой базы не должен никому мешать."""
+    if not database() or str(chat_id) == owner():
+        return 0
+    key = f"sw:asks:{day()}:{fingerprint(chat_id)}"
+    try:
+        return int(run([["INCR", key], ["EXPIRE", key, DAY]], timeout=3)[0])
+    except Exception as e:
+        print(f"лимит в сутки: {e.__class__.__name__}", file=sys.stderr)
+        return 0
 
 
 # Фото альбома приходят отдельными сообщениями. Здесь лежат их номера и подписи, пока бот собирает альбом, не дольше двух минут
@@ -237,13 +276,42 @@ def recall(key):
         return None, 0
 
 
-def remember(key, answer, days):
+def remember(key, answer, days, again=False):
+    """Запоминает оценку и возвращает ту, что теперь в базе. Если то же объявление в ту же секунду проверил другой сервер, верной
+    считается первая оценка: два человека не должны получить разные ответы. again - прежняя запись не читается, её надо заменить."""
+    if not database():
+        return answer
+    try:
+        return run([["SET", "sw:ad:" + key, answer, *([] if again else ["NX"]), "EX", days * DAY], ["GET", "sw:ad:" + key]], timeout=3)[1] or answer
+    except Exception as e:
+        print(f"память ответов: {e.__class__.__name__}", file=sys.stderr)
+        return answer
+
+
+BUSY, DONE = 320, DAY  # сервер работает над сообщением не дольше 300 секунд
+
+
+def claim(update_id):
+    """Можно ли браться за сообщение: new, busy (им занят другой сервер), done (уже отвечено) или None, если база не ответила.
+    Telegram присылает сообщение повторно, когда ответ задержался, и повтор может попасть на другой сервер."""
+    if not database():
+        return None
+    try:
+        first, state = run([["SET", f"sw:upd:{update_id}", "busy", "NX", "EX", BUSY], ["GET", f"sw:upd:{update_id}"]], timeout=3)
+        return "new" if first == "OK" else "done" if state == "done" else "busy"
+    except Exception as e:
+        print(f"повторы: {e.__class__.__name__}", file=sys.stderr)
+        return None
+
+
+def finish(update_id, answered):
+    """Отмечает, что на сообщение ответили. Если ответ не ушёл, отметка снимается, и Telegram пришлёт его ещё раз."""
     if not database():
         return
     try:
-        run([["SET", "sw:ad:" + key, answer, "EX", days * DAY]], timeout=3)
+        run([["SET", f"sw:upd:{update_id}", "done", "EX", DONE] if answered else ["DEL", f"sw:upd:{update_id}"]], timeout=3)
     except Exception as e:
-        print(f"память ответов: {e.__class__.__name__}", file=sys.stderr)
+        print(f"повторы: {e.__class__.__name__}", file=sys.stderr)
 
 
 def days_since(when):

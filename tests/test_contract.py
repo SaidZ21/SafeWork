@@ -457,7 +457,7 @@ def whole():
     text = write(9, AD)
     check("до оплаты вакансия проверяется, сравнения нет", text.startswith("🟢") and "договор" not in text.lower().replace("договор до выезда", "").replace("попросите договор", ""), text)
     check("до оплаты под ответом есть кнопка для друга", bot.SHARE in [b["text"] for r in sent[-1]["reply_markup"]["inline_keyboard"] for b in r])
-    check("до оплаты хранится только разговор", [k for k in base if who in k] == ["sw:talk:" + who], [k for k in base if who in k])
+    check("до оплаты хранится только разговор", [k for k in base if who in k and not k.startswith("sw:asks:")] == ["sw:talk:" + who], [k for k in base if who in k])
     check("до оплаты помнит разговор", write(9, "А какая там зарплата?") == say["chat"] and "2600 евро" in asked[-1][1])
     check("до оплаты /forget говорит только о разговоре", write(9, "/forget") == bot.FORGOTTEN_TALK and "sw:talk:" + who not in base)
     write(9, bot.BTN_TJ)

@@ -49,6 +49,7 @@ LONG_AD = 350               # такой длинный текст сразу п
 HISTORY = 6                 # сколько последних реплик помнить в разговоре
 HISTORY_TTL = 3600          # и сколько секунд
 LIMIT_PER_HOUR = 40         # защита от спама: запросы к модели стоят денег
+LIMIT_PER_DAY = 100
 REGISTRY_TTL = 24 * 3600    # раз в сутки реестры скачиваются заново
 
 START = """Салом! Я SafeWork. Помогу понять, не обманывают ли вас с работой за рубежом.
@@ -250,6 +251,7 @@ NOT_CHECKED = """Сейчас я не смог проверить объявле
 До проверки не платите и не отправляйте паспорт."""
 URGENT = "Если случилась беда, звоните на горячую линию Миграционной службы Таджикистана +992 900 800 800 или напишите мне прямо, например «забрали паспорт», и я отвечу сразу."
 TOO_MANY = "Слишком много сообщений подряд. Попробуйте через час. " + URGENT
+TOO_MANY_DAY = "На сегодня сообщений уже слишком много. Попробуйте завтра. " + URGENT
 OFFLINE = """Сейчас я отвечаю только на простые вопросы. Напишите ещё раз через час или два.
 
 Поиск агентства и правила стран работают, кнопки внизу. """ + URGENT
@@ -301,7 +303,7 @@ EXTRA = """
 class BotError(Exception):
     """Ошибка с текстом, который можно показать: без токенов и адресов. pause - сколько секунд не беспокоить этот сервис.
     lost - запрос ушёл, а ответ не дошёл."""
-    pause, lost = 0, False
+    pause, lost, code = 0, False, 0
 
 
 # ---------- Настройки ----------
@@ -340,7 +342,7 @@ def post_json(url, payload, headers=None, timeout=90, what="сервис", retry
                 time.sleep(wait + 1)
                 return post_json(url, payload, headers, timeout, what, retry=False)
         error = BotError(f"{what}: ошибка {e.code}")
-        error.pause = pause
+        error.pause, error.code = pause, e.code
         raise error from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         error = BotError(f"{what}: нет ответа ({e.__class__.__name__})")
@@ -513,9 +515,9 @@ LONE_ID = re.compile(r"(?<![\w-])(?:[A-Z]{1,2}|[АВЕКМНОРСТУХ]{1,2}) 
 NAME = re.compile(r"\b[А-ЯЁҒӢҚӮҲҶ][\w-]+\s+[А-ЯЁҒӢҚӮҲҶ][\w-]+\s+[А-ЯЁҒӢҚӮҲҶ]\w+(?:вич|вна|зода|заде|угли|кызы)\b")
 PHONE_WORD = r"(?:\bтел\w*|\bмоб\w*|\bвот?с\s?ап\w*|\bва[тц]с?ап\w*|\bwhats?\s?app|\bwapp|\bвайбер\w*|\bviber|\bтелеграм\w*|\btelegram|\bзвон\w*|\bпозвон\w*|\bпишите|\bзанг\w*|\bphone|\bcall|☎|📞|📱)"
 CALL = re.compile(rf"({PHONE_WORD}[^\d\n]{{0,25}})(?<!\d)\(?\d(?:[ ().-]{{0,3}}\d){{6,14}}(?!\d)", re.I)
-RUN = re.compile(r"(?<![\d.,/:-])\(?\d{2,4}\)?(?:[ .-]{1,2}\(?\d{2,7}\)?){1,4}(?![\d/:]|[.,]\d|\s*%)")
+RUN = re.compile(r"(?<![\d.,/:-])\(?\d{2,4}\)?(?:[ .-]{1,2}\(?\d{2,8}\)?){1,4}(?![\d/:]|[.,]\d|\s*%)")
 # как люди делят номер на части. «30 000 50 000» и даты сюда не подходят
-SHAPES = {(2, 3, 4), (2, 3, 2, 2), (2, 2, 2, 3), (2, 2, 3, 2), (3, 2, 2, 2), (2, 7), (3, 6), (3, 3, 3), (3, 3, 2, 2), (3, 3, 4), (3, 7), (3, 2, 3, 2, 2), (3, 2, 3, 4), (3, 2, 7), (4, 2, 2, 2), (3, 3, 3, 2)}
+SHAPES = {(2, 3, 4), (2, 3, 2, 2), (2, 2, 2, 3), (2, 2, 3, 2), (3, 2, 2, 2), (2, 7), (3, 6), (3, 3, 3), (3, 3, 2, 2), (3, 3, 4), (3, 7), (3, 8), (3, 2, 3, 2, 2), (3, 2, 3, 4), (3, 2, 7), (4, 2, 2, 2), (3, 3, 3, 2)}
 AFTER_SUM = re.compile(r"\s*(?:сум|сом|руб|р\b|₽|вон|тенге|тг\b|млн|тыс|\$|€|£|usd|eur|won|евро|доллар|злот|pln|zł|крон|дирхам)", re.I)
 
 
@@ -944,10 +946,28 @@ def judge(ad):
     prompt = build_prompt(ad, codes=True)
     key = hashlib.sha256(" ".join(prompt.split()).encode()).hexdigest()
     with _checked_lock:
+        turn = _turns.setdefault(key, [threading.Lock(), 0])
+        turn[1] += 1
+    try:
+        with turn[0]:  # одинаковые объявления, присланные одновременно, ждут одну оценку
+            return judged(prompt, key)
+    finally:
+        with _checked_lock:
+            turn[1] -= 1
+            if not turn[1]:
+                _turns.pop(key, None)
+
+
+_turns = {}  # отпечаток объявления -> [замок, сколько человек ждут]
+
+
+def judged(prompt, key):
+    with _checked_lock:
         until, answer = _checked.get(key, (0, None))
         if time.time() < until:
             return answer
     answer, left = stats.recall(key)
+    old = bool(answer)
     try:
         parse_answer(answer or "")
     except BotError:  # в базе этой оценки нет или она записана по старым правилам
@@ -955,7 +975,12 @@ def judge(ad):
         parse_answer(answer)  # ответ не по формату не запоминаем
         if not days:
             return answer
-        stats.remember(key, answer, days)
+        saved = stats.remember(key, answer, days, again=old)
+        try:
+            parse_answer(saved)
+            answer = saved
+        except BotError:
+            pass
     with _checked_lock:
         if len(_checked) >= 500:
             _checked.clear()
@@ -1090,10 +1115,17 @@ def own_words(text):
 CUT = 3500  # сообщение длиннее 4096 знаков Telegram режет на части
 
 
+_cuts = {}  # chat_id -> когда прислали первую часть длинного договора. Нужно, когда база не отвечает
+
+
 def continued(text, chat_id):
     """Продолжение длинного договора. В середине договора его примет может и не быть, но имена и суммы там те же."""
+    if time.time() - _cuts.get(chat_id, 0) < 30:  # части одного сообщения приходят друг за другом, последняя бывает короткой
+        return True
     if len(text) < 300:
         return False
+    if stats.database() and known(chat_id) is None:  # память недоступна: похожее на договор лучше не отправлять, чем отправить
+        return simple.contract_signs(text) > 0 or simple.PART_OF_CONTRACT.search(text) is not None or not PAY.search(text)
     before = [t["content"] for t in recall(chat_id) if t["role"] == "user"]
     return bool(before) and before[-1] == TEXT_CUT
 
@@ -1102,6 +1134,11 @@ def answer_text(text, chat_id, tajik=False):
     """Ответ на сообщение и текст, который нужно запомнить для разговора."""
     if (simple.contract(text) or continued(text, chat_id)) and not urgent(text):  # в договоре имя и адрес человека, обычным моделям такой текст не отправляем
         texts = tj if tajik else sys.modules[__name__]
+        _cuts.pop(chat_id, None)
+        if len(text) >= CUT:
+            if len(_cuts) >= 500:
+                _cuts.clear()
+            _cuts[chat_id] = time.time()
         return (texts.CONTRACT_TEXT if pdf_ready() else texts.CONTRACT_PHOTO_OFF), TEXT_CUT if len(text) >= CUT else TEXT_HIDDEN
     link = links.find_link(text)
     if not link or urgent(text):  # о беде могли написать рядом со ссылкой
@@ -1248,7 +1285,8 @@ def read_photo(photo):
 def collect_album(chat_id, group, item):
     """Собирает альбом. Первое фото ждёт остальные и отвечает за всех, остальные получают None."""
     place = stats.album_add(chat_id, group, item)
-    if place is None:  # база не ответила: проверяем фото само по себе
+    if place is None:  # база не ответила: проверяем фото само по себе, но остальных страниц мы не видели
+        _found.alone = True
         return [item]
     if place != 1:
         return None
@@ -1294,7 +1332,7 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
     extra = ["many"] if len(photos) > MAX_ALBUM else []
     pages, photos, words = photos[:MAX_CONTRACT_PHOTOS], photos[:MAX_ALBUM], tj if tajik else sys.modules[__name__]
     if not all([allowed(chat_id) for _ in photos]):  # каждое фото - отдельный запрос к модели
-        return (tj.TOO_MANY, MAIN_TJ) if tajik else (TOO_MANY, MAIN)
+        return too_many(tajik), MAIN_TJ if tajik else MAIN
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     read = read_photos(photos)
     texts = [text for text, _ in read if text]
@@ -1323,7 +1361,7 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
     extra += ["long"] if len(text) > MAX_ALBUM_TEXT else []
     text = text[:MAX_ALBUM_TEXT]
     tajik = tajik or is_tajik(text)
-    _found.partial = bool(UNREAD & {*extra, *(code for _, code in read)})
+    _found.partial = bool(UNREAD & {*extra, *(code for _, code in read)}) or getattr(_found, "alone", False)
     full = (caption + "\n\n" if caption else "") + text
     if links.find_link(caption):
         answer, full = answer_text(full, chat_id, tajik)
@@ -1511,7 +1549,7 @@ def reply_to_contract(pdf, caption, chat_id, message_id):
     if pdf == "word":
         return errors["word"], markup
     if not allowed(chat_id):
-        return (tj if tajik else sys.modules[__name__]).TOO_MANY, markup
+        return too_many(tajik), markup
     if pdf[1] > MAX_PDF:
         return errors["big"], markup
     answer = check_contract(lambda: read_contract(download_file(pdf[0], MAX_PDF)), errors, words, tajik, chat_id, message_id)
@@ -1605,6 +1643,8 @@ def chat_lang(chat_id):
 
 
 def set_lang(chat_id, lang):
+    if len(_lang) >= 5000:
+        _lang.clear()
     _lang[chat_id] = lang
     words = ("Оғоз", "Ҷустуҷӯи агентӣ", "Қоидаҳои кишварҳо", "Нест кардани сӯҳбат", "Ман чиро дар хотир дорам") if lang == "tj" else \
         ("Начать", "Найти агентство", "Правила по странам", "Удалить разговор", "Что я помню")
@@ -1748,7 +1788,7 @@ def menu_tj(text, chat_id, question):
     if code in tj.INFO:
         return tj.INFO[code], COUNTRIES_TJ
     if not (urgent(text) or allowed(chat_id)):
-        return tj.TOO_MANY, MAIN_TJ
+        return too_many(True), MAIN_TJ
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     name = rest if command == "/agency" else text if question == tj.ASK_AGENCY and len(text) <= 80 and not links.find_link(text) else ""
     if name and not urgent(name):
@@ -1766,9 +1806,19 @@ _history = defaultdict(deque)
 _history_lock = threading.Lock()
 
 
+def too_many(tajik):
+    return getattr(tj if tajik else sys.modules[__name__], "TOO_MANY_DAY" if getattr(_found, "day", False) else "TOO_MANY")
+
+
 def allowed(chat_id):
+    """Не исчерпал ли человек свой лимит. В час считает сам сервер, в сутки база: серверов несколько, и один человек не должен занять всех."""
+    _found.day = stats.checks_today(chat_id) > LIMIT_PER_DAY
+    if _found.day:
+        return False
     now = time.time()
     with _history_lock:
+        if len(_history) >= 5000:
+            _history.clear()
         q = _history[chat_id]
         while q and now - q[0] > 3600:
             q.popleft()
@@ -1800,6 +1850,8 @@ def remember(chat_id, text, answer):
                                 {"role": "assistant", "content": answer[:1500]}])[-HISTORY:]
     if not stats.database():
         with _history_lock:
+            if _epochs.get(chat_id, 0) != getattr(_found, "epoch", 0):  # пока шла проверка, человек нажал /forget
+                return
             now = time.time()
             for old in [c for c, (t, _) in _talks.items() if now - t > HISTORY_TTL]:
                 del _talks[old]
@@ -1814,9 +1866,15 @@ def remember(chat_id, text, answer):
     stats.keep(chat_id, before["epoch"], **items)
 
 
+_epochs = {}  # chat_id -> сколько раз человек нажал /forget. То же, что epoch в базе
+
+
 def forget(chat_id):
     with _history_lock:
         _talks.pop(chat_id, None)
+        if len(_epochs) >= 5000:
+            _epochs.clear()
+        _epochs[chat_id] = _epochs.get(chat_id, 0) + 1
     _found.kept = None
     return stats.forget(chat_id)
 
@@ -2010,7 +2068,7 @@ def reply_to(text, chat_id, question=""):
     if text == BTN_AGENCY or (command == "/agency" and not rest):
         return ASK_AGENCY, {"force_reply": True, "input_field_placeholder": "Название агентства"}
     if not (urgent(text) or allowed(chat_id)):
-        return TOO_MANY, MAIN
+        return too_many(False), MAIN
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     name = rest if command == "/agency" else text if question == ASK_AGENCY and len(text) <= 80 and not links.find_link(text) else ""
     if name and not urgent(name):  # после кнопки «Найти агентство» человек мог написать и о беде
@@ -2023,14 +2081,19 @@ def reply_to(text, chat_id, question=""):
 
 
 def send(**params):
-    """Если соединение с Telegram не установилось, пробует ещё раз: иначе человек остаётся без ответа."""
-    try:
-        telegram("sendMessage", **params)
-    except BotError as e:
-        if "URLError" not in str(e):
-            raise
-        time.sleep(1)
-        telegram("sendMessage", **params)
+    """Если Telegram не принял ответ, пробует ещё два раза: иначе человек остаётся без помощи. Изредка ответ придёт дважды, это лучше тишины."""
+    for wait in (1, 4, None):
+        try:
+            return telegram("sendMessage", **params)
+        except BotError as e:
+            if wait is None or not passing(e):
+                raise
+            time.sleep(wait)
+
+
+def passing(e):
+    """Временный ли это сбой. Если человек закрыл бота, повторять незачем."""
+    return e.lost or e.code == 429 or e.code >= 500
 
 
 def pieces(text, size=4000):
@@ -2127,13 +2190,41 @@ def in_album(message):
     return bool(message.get("media_group_id")) and find_pdf(message) is None
 
 
+def deliver(message, parts, markup):
+    """Отправляет ответ по частям, кнопки только под последней. False - не дошло из-за временного сбоя, остаток сохранён до повтора."""
+    chat_id = message["chat"]["id"]
+    # об альбоме Telegram уже сказали «принято» и повторять его не станет, поэтому ждём сами
+    for wait in (20, 40, 60, None) if in_album(message) else (None,):
+        try:
+            while parts:
+                part, marks = parts[0]
+                send(chat_id=chat_id, text=part, entities=marks, link_preview_options={"is_disabled": True}, **({"reply_markup": markup} if len(parts) == 1 else {}))
+                parts = parts[1:]
+            return True
+        except BotError as e:
+            print(f"не отправлено: {e}", file=sys.stderr)
+            if not passing(e):
+                return True
+            if wait:
+                time.sleep(wait)
+    stats.put_out(chat_id, message.get("message_id"), parts, markup)
+    return False
+
+
 def handle(message):
+    """Отвечает на сообщение. False - ответ не дошёл из-за временного сбоя, и сообщение стоит обработать ещё раз."""
     chat_id = message["chat"]["id"]
     text = simple.squeeze((message.get("text") or message.get("caption") or "").strip())
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
     if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
         text += "\n" + hidden[0]
-    _found.country = _found.verdict = _found.ad = _found.avoid = _found.kept = _found.partial = _found.ask = _found.letter = None
+    _found.country = _found.verdict = _found.ad = _found.avoid = _found.kept = _found.partial = _found.ask = _found.letter = _found.alone = None
+    _found.epoch = _epochs.get(chat_id, 0)
+    if any(message.get(k) for k in ("document", "video", "audio", "voice", "video_note")) and not (find_pdf(message) and pdf_ready()):
+        _found.partial = True  # главное могло быть в том, что бот не открывает
+    ready = stats.take_out(chat_id, message.get("message_id"))
+    if ready:
+        return deliver(message, *ready)
     try:
         if not text.startswith("/"):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget
@@ -2169,15 +2260,10 @@ def handle(message):
         _found.country = _found.ask
     if _found.verdict or _found.country or _found.ask:
         markup = buttons(markup == MAIN_TJ)
-    try:
-        parts = pieces(answer)
-        for part in parts:  # кнопки только под последней частью
-            send(chat_id=chat_id, text=part, entities=bold(part), link_preview_options={"is_disabled": True},
-                 **({"reply_markup": markup} if part is parts[-1] else {}))
-    except BotError as e:
-        print(f"не отправлено: {e}", file=sys.stderr)
-    if not text.startswith("/stats"):
+    answered = deliver(message, [[part, bold(part)] for part in pieces(answer)], markup)
+    if answered and not text.startswith("/stats"):
         stats.count(chat_id, answer, linked=bool(links.find_link(text)), contract=_found.verdict == CONTRACT)
+    return answered
 
 
 def run():

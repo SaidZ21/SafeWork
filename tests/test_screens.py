@@ -721,7 +721,7 @@ GOOD = "1 | Склад | Подозрительно | просят деньги\
 
 def models():
     """Модель ответила пусто, не по формату или лишнее."""
-    bot.stats.recall, bot.stats.remember = lambda key: (None, 0), lambda *a: None
+    bot.stats.recall, bot.stats.remember = lambda key: (None, 0), lambda key, answer, *a, **k: answer
     os.environ["GEMINI_API_KEY"] = "G"
     for n, broken in enumerate((None, "", "Не могу помочь", "1 | Склад", "КОДЫ | ПУЛ", {"ошибка": 1})):
         bot.post_json = lambda url, payload, *a, broken=broken, **k: \

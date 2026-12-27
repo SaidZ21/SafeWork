@@ -223,8 +223,8 @@ def read_link(url):
         text = job or seen
         if len(text) < 200:
             text = plain(page)
-        elif job:  # описание для поисковиков может отличаться от того, что видит человек: «за визу 300 евро» бывает только на самой странице
-            more = [part for code, part in simple.signs(seen) if code != "вычет" and part.rstrip("…") not in " ".join(job.split())]
+        elif job or main:  # человек видит всю страницу: «за визу 300 евро» бывает сбоку от описания или только на самой странице
+            more = [part for code, part in simple.signs(plain(page)) if code != "вычет" and part.rstrip("…") not in " ".join(text.split())]
             if more:  # ставим в начало, чтобы не обрезалось
                 text = ALSO + "\n" + "\n".join(more) + "\n\n" + text
     text = text.replace("\x00", "").strip()  # длинную страницу обрежет бот и скажет об этом

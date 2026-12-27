@@ -262,7 +262,7 @@ def photos():
             raise bot.BotError("ошибка 429")
         return "1 | Склад | Нормально | понятно"
     bot.ask_model = answer
-    bot.stats.recall, bot.stats.remember = lambda key: (base.get(key), 86400), lambda key, text, days: base.update({key: text, "дней": days})
+    bot.stats.recall, bot.stats.remember = lambda key: (base.get(key), 86400), lambda key, text, days, again=False: base.update({key: text, "дней": days}) or text
     bot.judge("Склад, 100 руб")
     check("Gemini занят: «Нормально» проверяет вторая, помним день", (asked, base["дней"]),
           (["gemini-3.5-flash-lite", "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b"], 1))
