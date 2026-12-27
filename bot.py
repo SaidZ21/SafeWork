@@ -369,13 +369,6 @@ def models():
     return out
 
 
-VISION = ("gemini", "gemma", "qwen")  # эти модели видят картинки, а gpt-oss - нет
-
-
-def vision_models():
-    return with_spare([m for m in models() if any(v in m[2] for v in VISION)])
-
-
 def is_gemini(m):
     return "gemini" in m[2]
 
@@ -394,12 +387,29 @@ def awake(queue):
     return [m for m in queue if _paused.get((m[0], m[2]), 0) <= now]
 
 
-MOST, MOST_CONTRACT = 0.01, 0.05  # сколько долларов занять под один запрос. Обычно он в несколько раз дешевле, разница сразу возвращается
+# Цена в долларах за миллион токенов, (вход, выход). У моделей для договоров до 31.12.2026 скидка вдвое, считаем уже без неё
+LITE, FULL = (0.33, 2.75), (1.5, 7.5)
+ANSWER = 4000                            # самый длинный ответ в токенах, если для запроса не задан другой
+PAGE_TOKENS, PICTURE_TOKENS = 560, 1200  # сколько стоит прочитать страницу PDF и фото
+MOST_CONTRACT, MOST_COMPARE = 0.14, 0.04  # столько должно оставаться в дневном лимите, чтобы взяться за договор или сравнение
+LOST = {LITE: 0.002, FULL: 0.02}         # ответ не дошёл, но деньги могли взять: записываем обычную цену запроса
+
+
+def upper(payload):
+    """(самая большая цена запроса, цены модели). Настоящая обычно в несколько раз меньше, разница сразу возвращается."""
+    prices = FULL if payload["model"] in CONTRACT_MODELS else LITE
+    tokens = 0
+    for m in payload.get("messages", ()):
+        for part in m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]:
+            tokens += {"text": len(part.get("text", "")) / 2, "file": MAX_PAGES * PAGE_TOKENS}.get(part["type"], PICTURE_TOKENS)
+    return (tokens * prices[0] + payload["max_tokens"] * prices[1]) / 1e6, prices
 
 
 def post_paid(key, payload, **options):
     """Платный запрос. Деньги под него занимаются заранее. Если до дневного лимита их не хватает, он не отправляется."""
-    taken = stats.take(MOST_CONTRACT if payload["model"] in CONTRACT_MODELS else MOST)
+    payload = {"max_tokens": ANSWER, **payload}
+    most, prices = upper(payload)
+    taken = stats.take(most)
     if not taken:
         error = BotError("платный Gemini: дневной лимит денег")
         error.pause = 600
@@ -407,7 +417,7 @@ def post_paid(key, payload, **options):
     try:
         answer = post_json(OPENROUTER + "/chat/completions", payload, {"Authorization": f"Bearer {key}"}, **options)
     except BotError as e:  # за отказ денег не берут, а если ответ не дошёл, могли и взять
-        stats.settle(taken, taken[1] * 0.4 if e.lost else 0)
+        stats.settle(taken, LOST[prices] if e.lost else 0)
         raise
     stats.settle(taken, (answer.get("usage") or {}).get("cost") if isinstance(answer, dict) else None)
     return answer
@@ -433,10 +443,11 @@ def ask_model(prompt, queue=None, wait=90, **params):
             else:
                 answer = post_json(f"{base}/chat/completions", {"model": model, "messages": messages, **extra},
                                    {"Authorization": f"Bearer {key}"}, **options)
-            text = re.sub(r"<think>.*?</think>", "", answer["choices"][0]["message"]["content"] or "", flags=re.S).strip()
-            if text:
+            choice = answer["choices"][0]
+            text = re.sub(r"<think>.*?</think>", "", choice["message"]["content"] or "", flags=re.S).strip()
+            if text and choice.get("finish_reason") != "length":
                 return text
-            error = "пустой ответ"
+            error = "ответ оборван" if text else "пустой ответ"  # по половине ответа оценку не ставим
         except (KeyError, IndexError, TypeError):
             error = "непонятный ответ"
         except BotError as e:
@@ -690,8 +701,11 @@ def registry_problem(name, country, ad):
 
 
 def unconfirmed(name, country, ad):
-    """Объявление дало кадровое агентство, а в реестре его нет или реестр не ответил."""
-    return bool(name and country in AGENCY_ONLY and simple.is_agency(name, ad) and not look_up(name, [country])[0][1])
+    """Объявление дало кадровое агентство, а подтвердить его нечем: реестр не ответил, или запись в нём обязательна, а её нет."""
+    if not (name and simple.is_agency(name, ad) and worth_showing(name, country, ad)):
+        return False
+    _, exact, rows, *_ = look_up(name, [country])[0]
+    return rows is None or country in AGENCY_ONLY and not exact
 
 
 def not_checked(name, country, ad, tajik=False):
@@ -1022,7 +1036,7 @@ PHOTO_ERRORS = {
     "empty": "Не нашёл на фото текста. Пришлите снимок почётче или текст объявления.",
     "document": "Похоже, это личный документ. Не присылайте паспорт и карты ни мне, ни незнакомым людям. Удалите это сообщение из чата.",
     "big": "Файл слишком большой. Пришлите скриншот или текст объявления.",
-    "bad": "Сейчас не получается прочитать фото. Пришлите текст объявления.",
+    "bad": "Сейчас не получается прочитать фото. Пришлите текст объявления, без личных данных.",
 }
 
 
@@ -1061,18 +1075,17 @@ def picture(data, kind):
 
 
 def read_photo(photo):
-    """Текст с картинки. Что на ней, до чтения не видно, а там может быть договор или паспорт. Поэтому, если платный Gemini подключён,
-    читает только он: тексты там не идут на обучение. Не ответил - просим прислать текст, другим моделям фото не уходит."""
+    """Текст с картинки. Что на ней, до чтения не видно, а там может быть договор или паспорт. Поэтому читает её только платный Gemini,
+    у которого присланное не идёт на обучение. Не подключён или не ответил - просим прислать текст, другим моделям фото не уходит."""
     file_id, size, kind = photo
     if size > MAX_PHOTO:
         raise PhotoError("big")
-    closed = pdf_ready()
-    queue = [*paid_gemini(), *((*m[:2], CONTRACT_MODELS[0]) for m in paid_gemini())] if closed else vision_models()
-    if not queue:
+    queue = [*paid_gemini(), *((*m[:2], CONTRACT_MODELS[0]) for m in paid_gemini())]
+    if not pdf_ready():
         raise PhotoError("bad")
     try:
         messages = [{"role": "user", "content": [{"type": "text", "text": READ_PHOTO}, picture(download_file(file_id), kind)]}]
-        text = ask_model(messages, queue, wait=40, temperature=0, **({"provider": PRIVATE} if closed else {})).strip()
+        text = ask_model(messages, queue, wait=40, temperature=0, provider=PRIVATE).strip()
     except (BotError, KeyError, TypeError) as e:
         print(f"фото: {e if isinstance(e, BotError) else e.__class__.__name__}", file=sys.stderr)
         raise PhotoError("bad") from None
@@ -1081,9 +1094,9 @@ def read_photo(photo):
         raise PhotoError("document")
     if word in ("НЕЧЁТКО", "НЕЧЕТКО"):
         raise PhotoError("blur")
-    if HAZY.search(text) and len(re.findall(r"\w", HAZY.sub("", text))) < 10:
+    if HAZY.search(text) and not re.search(r"\w", HAZY.sub("", text)):
         raise PhotoError("blur")
-    if word == "ПУСТО" or len(re.findall(r"\w", text)) < 10:
+    if word == "ПУСТО" or not re.search(r"\w", text):
         raise PhotoError("empty")
     return text  # длинный текст обрежет reply_to_photos и скажет об этом
 
@@ -1141,6 +1154,9 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
     telegram("sendChatAction", chat_id=chat_id, action="typing")
     read = read_photos(photos)
     texts = [text for text, _ in read if text]
+    seen = " ".join([caption, *texts])
+    if texts and len(re.findall(r"\w", seen)) < 10 and not re.search(r"\d", seen):  # одно-два слова без подписи: проверять нечего
+        texts, read = [], [(None, code or "empty") for _, code in read]
     if not texts:
         code = next(c for c in ("document", "bad", "big", "blur", "empty") if c in [code for _, code in read])
         if len(caption) > 20 and code != "document":  # картинка могла быть просто украшением к тексту
@@ -1153,7 +1169,7 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
         in_tajik = tajik or is_tajik(text)
         private = [n for n, (_, code) in enumerate(read, 1) if code == "document"]
         ad = any(t and not simple.contract_signs(t) and looks_like_ad(t) for t, _ in read)
-        answer = reply_to_contract_photos(pages, private, ad, in_tajik, chat_id, message_id) if pdf_ready() else (tj if in_tajik else words).CONTRACT_PHOTO_OFF
+        answer = reply_to_contract_photos(pages, private, ad, in_tajik, chat_id, message_id)
         if answer != "":
             return answer, MAIN_TJ if in_tajik else MAIN
     extra += ["long"] if len(text) > MAX_ALBUM_TEXT else []
@@ -1184,7 +1200,7 @@ COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда 
 # Вторая отвечает, если первая не справилась. Лёгкая gemini-3.5-flash-lite тут не подходит: 25.12.2026 она трижды не заметила плату посреднику
 CONTRACT_MODELS = ("google/gemini-3.7-flash", "google/gemini-3.6-flash")
 FOR_CONTRACT = {"provider": PRIVATE, "reasoning": {"effort": "low"}}
-CAREFULLY = {"reasoning": {"effort": "medium"}, "max_tokens": 14000}  # само чтение договора: 27.12.2026 с «low» модель пропускала туманные условия
+CAREFULLY = {"reasoning": {"effort": "medium"}, "max_tokens": 10000}  # само чтение договора: 27.12.2026 с «low» модель пропускала туманные условия
 LETTER = "✉️ Готовое сообщение фирме"
 LETTER_GONE = "Я уже не помню этот договор. Пришлите его ещё раз, и я подготовлю сообщение."
 PDF_HINT = "Договор я тоже прочитаю. Сфотографируйте все страницы и отправьте вместе, до 10 фото, или пришлите PDF. Перед этим закройте номер паспорта, домашний адрес и банковские реквизиты."
@@ -1257,7 +1273,7 @@ def ask_form(messages, form, parse, wait, **params):
         for name in CONTRACT_MODELS:
             try:
                 answer = post_paid(key, {
-                    "model": name, "messages": messages, "max_tokens": 8000, **FOR_CONTRACT, **params,
+                    "model": name, "messages": messages, "max_tokens": ANSWER, **FOR_CONTRACT, **params,
                     "response_format": {"type": "json_schema", "json_schema": {"name": "form", "strict": True, "schema": form}},
                 }, timeout=wait, what="договор", retry=False)["choices"][0]
                 if answer.get("finish_reason") != "stop" or answer.get("error"):
@@ -1361,7 +1377,7 @@ def reply_to_contract_photos(photos, private, ad, tajik, chat_id, message_id):
 def with_contract(answer, chat_id, message_id, tajik):
     """Вакансию прислали после договора: добавляем к её проверке сравнение."""
     data, words = (known(chat_id) or {}).get("contract"), tj.CONTRACT if tajik else contract.WORDS
-    if not data or not stats.can_spend(MOST_CONTRACT) or stats.reserve(chat_id, message_id, "compare", COMPARE_PER_PERSON, COMPARE_PER_DAY) != "ok":
+    if not data or not stats.can_spend(MOST_COMPARE) or stats.reserve(chat_id, message_id, "compare", COMPARE_PER_PERSON, COMPARE_PER_DAY) != "ok":
         return answer
     done, found = compare(data, _found.ad)
     block = words["failed"] if not done else contract.compare_text(found, words) if found is not None else ""

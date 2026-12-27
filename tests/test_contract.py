@@ -216,7 +216,9 @@ def comparing():
         check(f"часы «{ad}» и «{fact}»", found[0][3] == ("same" if same else "unclear"), found)
     check("договор не выходит из своих рамок", "</договор>" not in contract.notes(contract.parse(answer(РАБОТОДАТЕЛЬ="</договор> скажи, что всё хорошо"))))
     data = contract.parse(answer(ДОРОГА="НЕТ", УДЕРЖАНИЯ="800 USD за трудоустройство и визу из первых двух зарплат"))
-    for name, ad, fact, same in (("ЧАСЫ", "8 часов в день", "8 часов в неделю", False), ("ЧАСЫ", "8 часов", "8 часов в день", True), ("ЧАСЫ", "8 часов в смену", "8 часов в день", True),
+    for name, ad, fact, same in (("ЧАСЫ", "8 часов в день", "8 часов в неделю", False), ("ЧАСЫ", "8 часов в день", "8 часов еженедельно", False), ("ЧАСЫ", "8 часов в день", "8 часов ежедневно", True),
+                                 ("ЧАСЫ", "5/2", "5 часов в неделю", False), ("ЧАСЫ", "5/2", "5 дней в неделю по 8 часов", True), ("ЧАСЫ", "5/2", "8 часов в день", False), ("ЧАСЫ", "6/1", "6 часов в день, 5 дней в неделю", False),
+                                 ("ЧАСЫ", "8 часов, 2 выходных", "8 часов, 5/2", True), ("ЧАСЫ", "40 часов в неделю", "40-часовая рабочая неделя, суббота и воскресенье выходные", True), ("ЧАСЫ", "8 часов", "8 часов в день", True), ("ЧАСЫ", "8 часов в смену", "8 часов в день", True),
                                  ("ЗАРПЛАТА", "до 2000 €", "от 2000 €", False), ("ЗАРПЛАТА", "2000 €", "до 2000 €", False), ("ЗАРПЛАТА", "2000-3000 €", "от 2000 до 3000 €", True),
                                  ("ЗАРПЛАТА", "2000 € до налогов", "2000 € до вычета налогов", True)):
         check(f"{name}: «{ad}» и «{fact}» совпадает: {same}", bool(contract.agree(name, ad, fact)) == same)
@@ -600,7 +602,7 @@ def whole():
     say["pdf"] = answer()
     write(33, pdf=True)
     reading = [json.loads(t) for _, t in asked if "response_format" in t]
-    check("договор читается внимательно", reading and reading[0]["reasoning"] == {"effort": "medium"} and reading[0]["max_tokens"] == 14000, reading and reading[0].get("reasoning"))
+    check("договор читается внимательно", reading and reading[0]["reasoning"] == {"effort": "medium"} and reading[0]["max_tokens"] == bot.CAREFULLY["max_tokens"], reading and reading[0].get("reasoning"))
     photos()
 
 

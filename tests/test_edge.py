@@ -106,6 +106,7 @@ def photos():
     class Answer(io.BytesIO):
         pass
 
+    ready, bot.pdf_ready = bot.pdf_ready, lambda: True
     bot.telegram, bot.ask_model = api, model
     bot.urllib.request.urlopen = lambda url, timeout=0: Answer(b"\xff\xd8" + b"x" * size[0])
 
@@ -122,7 +123,9 @@ def photos():
     check("фото: показан прочитанный текст без телефона", "Прочитал на фото\n«Склад" in a and "600 700" not in a, True)
     check("фото: картинка ушла модели", seen[-1].startswith("data:image/jpeg;base64,/9h4"), True)
     check("фото: скриншот файлом", "🔴" in go(11, text, document={"file_id": "d", "mime_type": "image/png", "file_size": 9}), True)
+    bot.pdf_ready = lambda: False
     check("фото: pdf", "Я читаю текст, ссылки и фото" in go(12, text, document={"file_id": "d", "mime_type": "application/pdf"}), True)
+    bot.pdf_ready = lambda: True
     check("фото: паспорт", go(13, "ДОКУМЕНТ", **jpg), bot.PHOTO_ERRORS["document"])
     check("фото: без текста", go(14, "ПУСТО", **jpg), bot.PHOTO_ERRORS["empty"])
     check("фото: модель недоступна", go(15, None, **jpg), bot.PHOTO_ERRORS["bad"])
@@ -130,6 +133,21 @@ def photos():
     check("фото: длинный текст прочитан целиком", len(bot.read_photo(("big", 9, "image/jpeg"))) if reply.update(photo="Склад. " * 1500) is None else 0, len(("Склад. " * 1500).strip()))
     check("фото: не прочиталось, но есть подпись", "🔴" in go(16, "ПУСТО", caption="Склад в Польше, 2000 евро, предоплата за визу 300 евро", **jpg), True)
     check("фото: таджикский текст", bot.tj.TITLES["Подозрительно"] in go(17, "Дар Полша анбор, моҳе 5000 злотий, барои ҳуҷҷатҳо 200 евро", **jpg), True)
+    good, ad = ad, "1 | Склад в Польше | Нормально | указана зарплата\nАГЕНТСТВО | нет | PL\nКОДЫ | ДИГАР"
+    caption = "Склад в Польше, 5000 злотых в месяц, график 5/2, жильё бесплатно, компания Nordic Test"
+    for short in ("Взнос 99€", "Взнос 99€\n[НЕЧЁТКО]", "99 € вперёд"):
+        a = go(22, short, caption=caption, **jpg)
+        check(f"фото: короткая надпись не теряется: {short!r}", ("🟢" in a, "🟡" in a, "99" in a), (False, True, True))
+    check("фото: только взнос, без подписи", "🟢" in go(23, "Взнос 99€", **jpg), False)
+    check("фото: логотип не мешает", "🟢" in go(24, "HR Pro", caption=caption, **jpg), True)
+    check("фото: одно слово без подписи", go(25, "HR Pro", **jpg), bot.PHOTO_ERRORS["empty"])
+    ad, sent_before = good, len(seen)
+    bot.pdf_ready = lambda: False
+    for key in ("", "O"):
+        os.environ["OPENROUTER_API_KEY"] = key
+        check(f"фото: защищённого чтения нет, снимок никому не уходит, ключ={bool(key)}", (go(26, text, **jpg), len(seen)), (bot.PHOTO_ERRORS["bad"], sent_before))
+    del os.environ["OPENROUTER_API_KEY"]
+    bot.pdf_ready = lambda: True
     size[0] = bot.MAX_PHOTO + 5
     check("фото: слишком большое", go(18, text, **jpg), bot.PHOTO_ERRORS["big"])
 
@@ -147,7 +165,7 @@ def photos():
         check(f"готовый ответ: {name}", want in go(20, "", text="помогите"), True)
     os.environ["LLM_MODEL"] = "openai/gpt-oss-120b,qwen/qwen3.8-27b"
     check("порядок моделей", [m[2] for m in bot.models()], ["gemini-3.5-flash-lite", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"])
-    check("порядок для фото", [m[2] for m in bot.vision_models()], ["gemini-3.5-flash-lite", "gemini-3.5-flash", "qwen/qwen3.8-27b"])
+    bot.pdf_ready = ready
     asked = []
 
     def busy(url, payload, *a, **k):
@@ -165,7 +183,6 @@ def photos():
     os.environ["OPENROUTER_API_KEY"] = " O "
     paid = "google/gemini-3.5-flash-lite"
     check("платный Gemini второй", bot.models()[1], (bot.OPENROUTER, "O", paid))
-    check("порядок для фото с платным", [m[2] for m in bot.vision_models()][:4], ["gemini-3.5-flash-lite", "gemini-3.5-flash", paid, "@cf/google/gemma-4-26b-a4b-it"])
     seen = []
 
     def only_paid(url, payload, headers=None, **k):
@@ -186,8 +203,20 @@ def photos():
     seen.clear()
     bot.ask_judges("b")
     check("второй раз сразу платный", [p["model"] for _, p, _ in seen], [paid])
-    check("цена не названа: так и записываем", bills, [(bot.MOST, None)] * 2)
-    for lost, want in ((False, 0), (True, bot.MOST * 0.4)):
+    most = bot.upper({"model": paid, "messages": [{"role": "user", "content": "a"}], "max_tokens": bot.ANSWER})[0]
+    check("цена не названа: так и записываем", bills, [(most, None)] * 2)
+    check("длина ответа ограничена", seen[-1][1]["max_tokens"], bot.ANSWER)
+    file = {"model": bot.CONTRACT_MODELS[0], "max_tokens": bot.CAREFULLY["max_tokens"], "messages": [{"role": "system", "content": (bot.HERE / "prompt_contract.md").read_text(encoding="utf-8")},
+            {"role": "user", "content": [{"type": "file", "file": {}}, {"type": "text", "text": bot.READ_CONTRACT}]}]}
+    check("под договор занимаем не больше, чем проверили заранее", 0.1 < bot.upper(file)[0] <= bot.MOST_CONTRACT, True)
+    bot.post_json = lambda *a, **k: {"choices": [{"message": {"content": "1 | Склад | Нормально"}, "finish_reason": "length"}]}
+    try:
+        cut = bot.ask_model("c", [(bot.OPENROUTER, "O", paid)])
+    except bot.BotError as e:
+        cut = str(e)
+    check("оборванный ответ не принимаем", "оборван" in cut, True)
+    most = bot.upper({"model": paid, "max_tokens": bot.ANSWER})[0]
+    for lost, want in ((False, 0), (True, bot.LOST[bot.LITE])):
         def fail(*a, lost=lost, **k):
             e = bot.BotError("ошибка")
             e.lost = lost
@@ -198,7 +227,7 @@ def photos():
             bot.post_paid("O", {"model": paid})
         except bot.BotError:
             pass
-        check(f"ответа нет, ответ потерян: {lost}", bills, [(bot.MOST, want)])
+        check(f"ответа нет, ответ потерян: {lost}", bills, [(most, want)])
     bot.post_json = only_paid
     bot.stats.take = lambda most: None
     seen.clear()
@@ -468,6 +497,12 @@ def green():
             got = check_one(ad)
             check(f"{lang} просят деньги: {quote}", (got.split("\n")[0], texts.QUOTE.format(quote) in got, texts.ASK_MONEY in got, texts.ADVICE["Проверить"] in got, "🟢" in got),
                   (texts.TITLES["Проверить"], True, True, True, False))
+        for quote in ("До выезда отправьте 200 евро на карту", "аввал 200 евро фиристед", "Взнос 99€", "Переведите деньги на карту", "200 евро ба корт гузаронед", "Нужно перевести 200 евро до вылета", "Send 200 EUR before departure"):
+            got = check_one(asks + "Жильё бесплатно\n" + quote)
+            check(f"{lang} просят перевести: {quote}", (got.split("\n")[0], texts.QUOTE.format(quote) in got), (texts.TITLES["Проверить"], True))
+        for ad in ("Никому не переводите деньги", "Не отправляйте 200 евро заранее", "Аввал пул нафиристед", "До выезда платить 200 евро не нужно", "Отправьте резюме, 2000 евро в месяц", "Зарплату переводим на карту, 2000 евро",
+                   "Маошро ба корт мегузаронем, 5000 сомонӣ", "Сможете отправить домой 1000 евро", "Send your CV, 2000 EUR per month"):
+            check(f"{lang} не просьба о деньгах: {ad}", check_one(asks + ad).startswith(texts.TITLES["Нормально"]), True)
         for ad in ("Без предоплаты", "За визу 200 евро платит работодатель", "Предоплата не требуется"):
             check(f"{lang} хороший знак: {ad}", check_one(asks + ad).startswith(texts.TITLES["Нормально"]), True)
         for code, ad in (("паспорт", "Паспорт остаётся у работодателя"), ("паспорт", "Паспорта хранятся в офисе компании"), ("паспорт", "Шиноснома дар назди корфармо мемонад"), ("паспорт", "Your passport is held by the company")):
@@ -484,12 +519,12 @@ def green():
         for country in ("DE", "UK", "SK", "LT"):
             bot.judge = lambda ad, country=country: norm.format(agency, country)
             got = check_one(asks)
-            check(f"{lang} {country} реестр молчит", got.startswith(texts.TITLES["Нормально"] + "\n\n" + texts.NOT_IN_TIME[True] + "\n\n"), True)
+            check(f"{lang} {country} реестр молчит: 🟡", (got.startswith(texts.TITLES["Проверить"]), texts.UNCONFIRMED in got, "🟢" in got), (True, True, False))
         bot.judge = lambda ad: norm.format(firm, "UK")
         check(f"{lang} молчит, не агентство", texts.NOT_IN_TIME[False] in check_one("Ферма, 2000 фунтов в месяц"), True)
         bot.judge = lambda ad: norm.format(agency, "PL")
         got = check_one(asks)
-        check(f"{lang} Польша молчит: по-прежнему 🟡", (got.startswith(texts.TITLES["Проверить"]), texts.NOT_IN_TIME[True] in got), (True, False))
+        check(f"{lang} Польша молчит: 🟡", (got.startswith(texts.TITLES["Проверить"]), texts.NOT_IN_TIME[True] in got), (True, False))
         bot.registry_rows = lambda country: ("", [], False)
         bot.judge = lambda ad: norm.format(agency, "SK")
         check(f"{lang} реестр ответил: строки нет", texts.NOT_IN_TIME[True] in check_one(asks), False)

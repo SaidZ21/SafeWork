@@ -314,7 +314,7 @@ def can_spend(most=0):
     if not database():
         return False
     try:
-        return spent() + most < DAY_MONEY
+        return spent() + (most or 1e-6) <= DAY_MONEY + 1e-9  # точно столько же, сколько разрешает take
     except Exception as e:
         print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
         return None
@@ -338,10 +338,12 @@ def take(most):
 
 
 def settle(taken, cost):
-    """Вместо занятых денег записывает настоящую цену. Если сервис её не назвал, считаем один цент."""
+    """Вместо занятых денег записывает настоящую цену. Если сервис её не назвал, остаётся всё, что заняли."""
     key, most = taken
+    if not isinstance(cost, (int, float)):
+        return
     try:
-        run([["INCRBYFLOAT", key, f"{(cost if isinstance(cost, (int, float)) else 0.01) - most:.6f}"]], timeout=3)
+        run([["INCRBYFLOAT", key, f"{cost - most:.6f}"]], timeout=3)
     except Exception as e:
         print(f"расходы: {e.__class__.__name__}", file=sys.stderr)
 

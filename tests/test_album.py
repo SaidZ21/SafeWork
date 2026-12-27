@@ -142,12 +142,14 @@ def cases(where):
     same("подпись и картинка без текста", len(got) == 1 and "🟢" in got[0] and bot.ONLY_CAPTION not in got[0])
     got = deliver(photo(n + 24, 1, "a", None))
     same("следующая проверка снова обычная", len(got) == 1 and "🟢" in got[0])
-    # сама проверка договора по фото - в test_contract.py, здесь она выключена
+    # сама проверка договора по фото - в test_contract.py, здесь вместо неё пометка
+    real, bot.reply_to_contract_photos = bot.reply_to_contract_photos, lambda pages, private, ad, tajik, *a: f"ДОГОВОР {len(pages)} {tajik}"
     texts.update(deal=DEAL, page="5. Работник обязан жить в общежитии.\n6. Подписи сторон", deal_tj=DEAL_TJ)
-    same("договор на фото не оценивается как вакансия", (deliver(photo(n + 25, 1, "deal", None)), prompts), ([bot.CONTRACT_PHOTO_OFF], []))
-    same("договор на двух фото", (deliver(photo(n + 27, 1, "deal"), photo(n + 27, 2, "page")), prompts), ([bot.CONTRACT_PHOTO_OFF], []))
-    same("договор на таджикском", (deliver(photo(n + 28, 1, "deal_tj", None)), prompts), ([bot.tj.CONTRACT_PHOTO_OFF], []))
+    same("договор на фото не оценивается как вакансия", (deliver(photo(n + 25, 1, "deal", None)), prompts), (["ДОГОВОР 1 False"], []))
+    same("договор на двух фото", (deliver(photo(n + 27, 1, "deal"), photo(n + 27, 2, "page")), prompts), (["ДОГОВОР 2 False"], []))
+    same("договор на таджикском", (deliver(photo(n + 28, 1, "deal_tj", None)), prompts), (["ДОГОВОР 1 True"], []))
     same("договор не запоминается", bot.recall(n + 27), [])
+    bot.reply_to_contract_photos = real
     got = deliver(photo(n + 4, 1, "b"), photo(n + 4, 2, "doc"))
     same("паспорт среди фото", len(got) == 1 and "Фото 2 похоже на личный документ" in got[0] and "🔴" in got[0])
     same("ничего не прочиталось", deliver(photo(n + 5, 1, "no"), photo(n + 5, 2, "down")), [bot.PHOTO_ERRORS["bad"]])
@@ -220,6 +222,7 @@ def main():
     bot.stats.count = lambda *a, **k: None
     bot.ALBUM_QUIET, bot.LIMIT_PER_HOUR = .5, 40
     real = bot.stats.database, bot.stats.run
+    ready, bot.pdf_ready = bot.pdf_ready, lambda: True  # фото читает только платный Gemini, здесь он подставной
     cases("без базы")
     bot.stats.database, bot.stats.run = lambda: ("https://db", "t"), redis()
     cases("с базой")

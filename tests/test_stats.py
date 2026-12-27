@@ -87,13 +87,15 @@ def main():
     pay(4.9e-06)
     check("цены складываются", abs(stats.spent() - 0.004005) < 1e-9 and stats.can_spend())
     pay(None)
-    check("цена неизвестна: считаем один цент", abs(stats.spent() - 0.014005) < 1e-9)
+    check("цена неизвестна: остаётся всё, что заняли", abs(stats.spent() - 0.054005) < 1e-9)
     check("деньги считаются по дням Душанбе", list(values) == ["sw:money:" + stats.day()])
     values.clear()
     pay(0.49)
     with ThreadPoolExecutor(4) as pool:
         taken = list(pool.map(lambda _: stats.take(0.01), range(4)))
     check("четыре запроса сразу: за лимит не выходим", sum(map(bool, taken)) == 1 and abs(stats.spent() - 0.5) < 1e-9)
+    values["sw:money:" + stats.day()] = "0.45"
+    check("ровно до лимита: проверка и запрос решают одинаково", stats.can_spend(0.05) and not stats.can_spend(0.051) and stats.take(0.051) is None and bool(stats.take(0.05)))
     check("отказ занятых денег не оставляет", stats.take(0.05) is None and abs(stats.spent() - 0.5) < 1e-9)
     check("лимит кончился", not stats.can_spend() and "Сегодня: $0.50 из $0.50" in stats.report(1))
     values.clear()

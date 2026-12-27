@@ -319,9 +319,29 @@ def shifts(text):
 
 
 def per(text):
-    """Часы вместе с периодом: «8 часов в день» и «8 часов в неделю» - это разное."""
-    found = re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:-?\s*час\w*|ч\b\.?|hours?)\s*(?:в|на|/|за|per|a)?\s*(ден|дня|сут|смен|недел|мес|day|week|month)", text, re.I)
-    return {n.replace(",", "."): {"дня": "ден", "сут": "ден", "смен": "ден", "day": "ден", "week": "недел", "month": "мес"}.get(p.lower(), p.lower()) for n, p in found}
+    """Часы вместе с периодом: «8 часов в день» и «8 часов еженедельно» - это разное."""
+    out = {}
+    for n, p in re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:-?\s*час\w*|ч\b\.?|hours?)\s*(?:в|на|/|за|per|a|кажд\w+|every)?\s*(?:рабоч\w+\s+)?"
+                           r"(ден|дня|дне|сут|смен|недел|мес|ежедн|еженед|ежемес|dai|day|week|month)", text, re.I):
+        p = p.lower()
+        out.setdefault(n.replace(",", "."), set()).add("неделя" if "нед" in p or p == "week" else "месяц" if "мес" in p or p == "month" else "день")
+    return out
+
+
+DAYS = re.compile(r"\b([1-7])\s*(?:-?х?\s*)?(?:рабоч\w+\s+)?(?:дн(?:я|ей)|дневн\w+|days?)\b", re.I)
+OFF = re.compile(r"\b(\d|один|одним|два|двумя)\s+(?:выходн\w+|days?\s+off)", re.I)
+
+
+def week(text):
+    """Рабочие и выходные дни отдельно от часов: «5/2», «5 дней в неделю» и «суббота и воскресенье выходные» - это одно и то же."""
+    text = text.replace("пятидневн", "5 дневн").replace("шестидневн", "6 дневн")
+    found = shifts(text) | {f"{n}/{7 - int(n)}" for n in DAYS.findall(OFF.sub("", text))}
+    found |= {f"{7 - n}/{n}" for n in ({"один": 1, "одним": 1, "два": 2, "двумя": 2}.get(x.lower()) or int(x) for x in OFF.findall(text)) if 0 < n < 7}
+    return found | ({"5/2"} if re.search(WEEKDAYS, text, re.I) else set())
+
+
+def only_hours(text):
+    return DAYS.sub("", OFF.sub("", re.sub(r"\b[1-7]/[0-7]\b", "", text)))
 
 
 def at_most(text):
@@ -335,11 +355,11 @@ def agree(name, ad, fact):
 
     2000 € на руки и 2000 € до налогов - это разные деньги, как и 2000 € в неделю и в месяц."""
     if name == "ЧАСЫ":  # договор может быть подробнее вакансии, но обещанные числа в нём должны быть
-        if shifts(ad) and shifts(fact) and shifts(ad) != shifts(fact):
+        if week(ad) and week(ad) != week(fact):
             return False
-        if any(per(fact).get(n, period) != period for n, period in per(ad).items()):
+        if any(not period <= per(fact).get(n, period) for n, period in per(ad).items()):
             return False
-        return digits(ad) <= digits(fact) | ({"5"} if re.search(WEEKDAYS, fact, re.I) else set())
+        return digits(only_hours(ad)) <= digits(only_hours(fact))
     if name != "ЗАРПЛАТА":
         return True
     ad, fact = (re.sub(r"\d+(?:-?го)? числ\w*", "", text) for text in (ad, fact))  # день выплаты - не деньги
