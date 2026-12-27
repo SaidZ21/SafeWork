@@ -19,6 +19,7 @@ jobs:
       - run: python tests/test_screens.py
       - run: python tests/test_edge.py
       - run: python tests/test_net.py
+      - run: python tests/test_contacts.py
       - run: python tests/test_album.py
       - run: python tests/test_contract.py
       - run: python tests/test_links.py
