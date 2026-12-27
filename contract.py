@@ -399,7 +399,9 @@ def length(text):
             continue
     if len(days) == 2 and days[0] < days[1]:
         out.add((days[1] - days[0]).days + 1)
-    for n, unit in LENGTH.findall(re.sub(r"\d{1,2}\.\d{1,2}\.\d{2,4}|\b20\d\d\b", " ", text)):
+    text = re.sub(r"\d{1,2}\.\d{1,2}\.\d{2,4}|\b20\d\d\b", " ", text)
+    text = re.sub(r"(\d+)\s*(?:[-–—]|до)\s*(\d+)\s*(лет|год|мес|недел|дн|ден)", r"\1 \3 \2 \3", text, flags=re.I)  # «от 3 до 6 месяцев» - два срока
+    for n, unit in LENGTH.findall(text):
         word = n.lower()
         if word == "полгода" or word == "год":
             out.add(180 if word == "полгода" else 360)
@@ -418,6 +420,25 @@ def who_pays(text):
     return found or ({"человек"} if currency(text) and digits(text) - {"0"} else set())
 
 
+OVERTIME = re.compile(r"сверхуроч|переработ|дополнительн\w+\s+(?:\d+\s*)?час|\bещ[её]\s+\d+\s*час|\bплюс\s+\d+|\+\s*\d+\s*(?:ч|h)|изофаҳо|overtime", re.I)
+NO_OVERTIME = re.compile(r"(?:без|нет|не\s+\w+)\s+(?:\w+\s+)?(?:сверхуроч|переработ)|(?:сверхуроч|переработ)\w*[^.,;]{0,20}\b(?:нет|не\s)|no\s+overtime", re.I)
+MONTHS = re.compile(r"\b(январ|феврал|март|апрел|ма[йея]\b|июн|июл|август|сентябр|октябр|ноябр|декабр|весн|лет[аоу]|осен|зим)", re.I)
+
+
+def longest(text):
+    """Самая длинная названная смена: «8 часов плюс 4 сверхурочно» и «с 8 до 12 часов» длиннее обещанных восьми."""
+    hours = [float(n.replace(",", ".")) for n in re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:-?\s*час\w*|ч\b|hours?)", text, re.I)]
+    return max([n for n in hours if n <= 24], default=0)
+
+
+def near(a, b):
+    """Один ли это срок. «Год» и даты от 1.4.2027 до 31.3.2028 расходятся на несколько дней, это не разница."""
+    if len(a) != len(b) or {x for x in a if isinstance(x, str)} != {x for x in b if isinstance(x, str)}:
+        return False
+    pairs = zip(sorted(x for x in a if not isinstance(x, str)), sorted(x for x in b if not isinstance(x, str)))
+    return all(abs(x - y) <= 2 + 0.02 * max(x, y) for x, y in pairs)
+
+
 def agree(name, ad, fact):
     """Можно ли верить модели, что условия совпадают. При любом сомнении бот показывает оба условия.
 
@@ -427,15 +448,22 @@ def agree(name, ad, fact):
             return False
         if any(not period <= per(fact).get(n, period) for n, period in per(ad).items()):
             return False
+        if OVERTIME.search(fact) and not NO_OVERTIME.search(fact) and not OVERTIME.search(ad):
+            return False
+        if longest(ad) and longest(fact) > longest(ad):
+            return False
         return digits(only_hours(ad)) <= digits(only_hours(fact))
-    if name == "СРОК":  # «год» и «с 1.4.2027 по 31.3.2028» - одно и то же, на несколько дней не смотрим
-        near = [{x if isinstance(x, str) else round(x / 30) or x for x in length(text)} for text in (ad, fact)]
-        return near[0] == near[1]
+    if name == "СРОК":
+        if not length(ad) and not length(fact):  # «сезон», «до 1 октября»: сравниваем числа и названия месяцев
+            seasons = [{m[:3].lower() for m in MONTHS.findall(text)} for text in (ad, fact)]
+            return digits(ad) == digits(fact) and (seasons[0] == seasons[1] or not all(seasons))
+        return near(length(ad), length(fact))
     if name in ("ЖИЛЬЁ", "ДОРОГА"):
         paid, real = who_pays(ad), who_pays(fact)
         if not (paid == real or (not paid and real == {"фирма"})):
             return False
-        return not (currency(ad) and currency(fact)) or digits(ad) == digits(fact)
+        money, period = [currency(t) for t in (ad, fact)], [look(PERIOD, t) for t in (ad, fact)]
+        return not all(money) or bool(digits(ad) == digits(fact) and money[0] & money[1] and (period[0] == period[1] or not all(period)))
     if name != "ЗАРПЛАТА":
         return True
     ad, fact = (re.sub(r"\d+(?:-?го)? числ\w*", "", text) for text in (ad, fact))  # день выплаты - не деньги

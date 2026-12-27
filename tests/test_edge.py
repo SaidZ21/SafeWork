@@ -497,7 +497,7 @@ ENGLISH_CALM = ("The agency wants to keep my original passport until the visa is
                 "They will hold my passport for the visa", "Can they keep my documents?", "What if they do not pay me?", "I took my passport to the embassy", "I keep my passport at home", "I did not pay him yet", "I have not paid them", "I can't leave my job until March", "I paid 20 euros for the exam", "Is this agency real?",
                 "Employer will never keep your passport", "We do not withhold passports", "Modern slavery policy applies", "You will be paid every week", "Our company pays for the visa", "We pay salary on time",
                 "Candidates must have a valid passport", "We will not ask you for money")
-ENGLISH_SIGNS = (("Visa processing fee 300 USD must be paid in advance", "деньги"), ("Registration fee $150", "деньги"), ("Deposit required before arrival", "деньги"), ("Visa cost will be deducted from your first salary", "вычет"),
+ENGLISH_SIGNS = (("Visa processing fee 300 USD must be paid in advance", "деньги"), ("Registration fee $150", "деньги"), ("Deposit required before arrival", "деньги"), ("Transport will be deducted from your first salary", "вычет"),
                  ("We help after deportation", "запрет"), ("Invest your own money and earn", "вложения"), ("Dating site operator", "анкеты"), ("Collect cash from clients", "курьер"), ("Driver, military contract", "армия"),
                  ("Customer service agent in Cambodia, free flight", "центры"), ("Like videos and earn $50 per day", "задания"))
 ENGLISH_NORMAL = ("No visa fee", "Visa fee is not required", "Visa fees are paid by the employer", "Free visa processing, no charges", "Employer pays visa fee 300 USD", "No deductions from your salary", "Tax 20% is deducted from your salary",

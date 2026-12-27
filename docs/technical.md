@@ -112,7 +112,8 @@ python bot.py
 | [`tests/test_links.py`](../tests/test_links.py) | Тест чтения ссылок, работает без интернета и ключей |
 | [`tests/test_contract.py`](../tests/test_contract.py) | Договоры в PDF и на фото, сравнение, память и команда `/forget` |
 | [`tests/test_edge.py`](../tests/test_edge.py) | Крайние случаи: странные сообщения, фото, телефоны, порядок моделей |
-| [`tests/test_net.py`](../tests/test_net.py) | Опасные фразы, которые код обязан заметить без модели, и похожие честные |
+| [`tests/test_net.py`](../tests/test_net.py), [`tests/mixed_phrases.json`](../tests/mixed_phrases.json) | Опасные фразы, которые код обязан заметить без модели, и похожие честные |
+| [`tests/test_privacy.py`](../tests/test_privacy.py) | Телефоны и номера документов в разных форматах, договор в подписи к фото и длинный договор по частям |
 | [`tests/test_album.py`](../tests/test_album.py) | Несколько скриншотов одной вакансии: один ответ, порядок фото, лимит 5 |
 | [`tests/test_screens.py`](../tests/test_screens.py) | Все ответы и кнопки, которые видит человек, на двух языках |
 | [`tests/phrases.py`](../tests/phrases.py) | Придуманные просьбы о помощи и похожие фразы, где беды нет, на двух языках |

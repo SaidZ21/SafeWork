@@ -26,10 +26,8 @@ def main(labels, out):
             for attempt in range(5):
                 try:
                     ad = links.read_link(row["Ссылка"])
-                    verdict, reasons, _, _ = bot.parse_answer(bot.ask_model(bot.build_prompt(ad, codes=True), queue, temperature=0))
-                    if verdict == "Нормально" and bot.free_mail(ad):
-                        verdict, reasons = "Проверить", ["почта на бесплатном сервисе"]
-                    line = f"{row['№']} | {verdict} | {'; '.join(reasons)}"
+                    found = bot.decide(ad, bot.ask_model(bot.build_prompt(ad, codes=True), queue, temperature=0), bot)  # то же решение, что видит человек
+                    line = f"{row['№']} | {found.verdict} | {f'код: {found.why}' if found.why else '; '.join(found.reasons)}"
                     break
                 except (bot.BotError, links.LinkError) as e:
                     print(f"№{row['№']}: {e}", file=sys.stderr)

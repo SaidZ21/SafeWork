@@ -30,6 +30,7 @@ import zlib
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import check_registry as registry
 import contacts
@@ -504,9 +505,31 @@ BORN = re.compile(rf"(?:\bдат[аы]\s+рождения|\bродил(?:ся|а
                   rf"|(?<!\d)(?P<day2>{DATE})\s*(?:г(?:ода|\.)?\s*(?:р\b|рожд)|соли\s+таваллуд)", re.I)
 
 
+# между словом «паспорт» и номером пишут что угодно короткое: «Паспорт РТ», «номер паспорта: серия», «шиносномаи ҶТ №»
+PASS_WORD = r"(?:паспорт|шиноснома|passport|pasport|paszport|reisepass|passnummer|passnr|pasaport|cestovn\w+\s+pas)\w*"
+PASS_ID = r"(?-i:[A-ZА-ЯЁ]{1,2}[ №-]{0,2}\d(?:[ -]?\d){5,8}(?!\d)|(?<![\w-])\d{2} ?\d{2} ?(?:№ ?)?\d{6}(?!\d)|(?<![\w-])(?:\d[ -]?){7,8}\d(?!\d))"
+PASSPORT = re.compile(rf"({PASS_WORD}[^\d\n,;!?]{{0,45}}?(?:\n[^\d\n,;!?]{{0,12}})?)(?<![A-Za-zА-Яа-яЁё]){PASS_ID}(?!\s*(?:сум|сом|руб|₽|\$|€|евро|доллар|злот))", re.I)
+LONE_ID = re.compile(r"(?<![\w-])(?:[A-Z]{1,2}|[АВЕКМНОРСТУХ]{1,2}) ?\d{7,9}(?![\w-])")  # «A12345678» и без слова «паспорт»: столько цифр после буквы бывает только у документа
+NAME = re.compile(r"\b[А-ЯЁҒӢҚӮҲҶ][\w-]+\s+[А-ЯЁҒӢҚӮҲҶ][\w-]+\s+[А-ЯЁҒӢҚӮҲҶ]\w+(?:вич|вна|зода|заде|угли|кызы)\b")
+PHONE_WORD = r"(?:\bтел\w*|\bмоб\w*|\bвот?с\s?ап\w*|\bва[тц]с?ап\w*|\bwhats?\s?app|\bwapp|\bвайбер\w*|\bviber|\bтелеграм\w*|\btelegram|\bзвон\w*|\bпозвон\w*|\bпишите|\bзанг\w*|\bphone|\bcall|☎|📞|📱)"
+CALL = re.compile(rf"({PHONE_WORD}[^\d\n]{{0,25}})(?<!\d)\(?\d(?:[ ().-]{{0,3}}\d){{6,14}}(?!\d)", re.I)
+RUN = re.compile(r"(?<![\d.,/:-])\(?\d{2,4}\)?(?:[ .-]{1,2}\(?\d{2,7}\)?){1,4}(?![\d/:]|[.,]\d|\s*%)")
+# как люди делят номер на части. «30 000 50 000» и даты сюда не подходят
+SHAPES = {(2, 3, 4), (2, 3, 2, 2), (2, 2, 2, 3), (2, 2, 3, 2), (3, 2, 2, 2), (2, 7), (3, 6), (3, 3, 3), (3, 3, 2, 2), (3, 3, 4), (3, 7), (3, 2, 3, 2, 2), (3, 2, 3, 4), (3, 2, 7), (4, 2, 2, 2), (3, 3, 3, 2)}
+AFTER_SUM = re.compile(r"\s*(?:сум|сом|руб|р\b|₽|вон|тенге|тг\b|млн|тыс|\$|€|£|usd|eur|won|евро|доллар|злот|pln|zł|крон|дирхам)", re.I)
+
+
+def looks_like_phone(m):
+    """Номер без «+» и без слова «телефон»: узнаём по тому, как он разбит на части."""
+    parts = re.findall(r"\d+", m[0])
+    if tuple(map(len, parts)) not in SHAPES or AFTER_SUM.match(m.string, m.end()):
+        return False
+    return not (all(len(p) == 3 for p in parts[1:]) and (parts[-1] == "000" or all(p[-1] == "0" for p in parts)))  # «100 500 000» и «160 170 180» - не номер
+
+
 def hide_personal(text):
-    """Убирает телефоны, даты рождения и имя ящика. Домен почты остаётся: hotmail - важный признак."""
-    text = re.sub(r"[\w.+-]+@([\w-]+\.[\w.-]+)", r"[почта на \1]", text)
+    """Убирает телефоны, даты рождения, номера документов, имя с отчеством и имя ящика. Домен почты остаётся: hotmail - важный признак."""
+    text = re.sub(r"(?<![\w.+-])[\w.+-]{1,64}@([\w-]+\.[\w.-]+)", r"[почта на \1]", text)
     # карта (16 цифр), счёт IBAN и номер рядом со словом «паспорт»: люди присылают их, когда рассказывают об обмане
     text = re.sub(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b", "[номер счёта]", text)
     text = re.sub(r"(?<!\d)(?!(?:\d\d00[ -]){3})(?:\d{4}[ \u00a0-]?){3}\d{4}(?!\d)", "[номер карты]", text)
@@ -514,13 +537,18 @@ def hide_personal(text):
                   r"(?:(?:№|номер|рақами?|number|no|nr|num|id|č|#|is|(?:серия|series)(?: ?[A-ZА-Я]{1,2}\b)?)\W{0,3}){0,3})"
                   r"(?:\d{2} ?\d{2}\W{1,3}(?:№|номер)\W{0,3}\d{6}|[A-ZА-Я]{0,2} ?\d{2} ?\d{2} ?\d{3,6}|(?=[A-Z0-9]*(?:\d[A-Z]*){4})[A-Z0-9]{8,10}\b)"
                   r"(?!\d|\s*(?:сум|сом|руб|₽|\$|€))", r"\1[номер]", text, flags=re.I)
+    text = LONE_ID.sub("[номер документа]", PASSPORT.sub(r"\1[номер]", text))
+    text = NAME.sub("[имя]", text)
     text = BORN.sub(lambda m: m.group().replace(m.group("day") or m.group("day2"), "[дата рождения]"), text)
     # номер с «+» или 9 и больше цифр без пробелов вокруг тире: вилка «30 000 - 50 000» не телефон
     text = re.sub(r"\+\s?\d(?:[\s().-]*\d){8,14}(?!\d)", "[телефон]", text)
     money = r"(?!\s*(?:сум|сом|руб|р\b|₽|вон|тенге|тг|млн|\$|€|usd|won))"
     clock = r"(?!(?:[01]?\d|2[0-3])-[0-5]\d[ -]{1,3}(?:[01]?\d|2[0-3])-[0-5]\d(?!\d|-\d))"  # 8-00 17-00 - это график
-    return re.sub(rf"(?<!\d){clock}(?:\d{{9,15}}{money}(?!\d)|\d{{2}} \d{{3}} \d{{2}} \d{{2}}|" r"\(?\d{1,4}\)?[ (-]{1,2}\d{2,3}[ )-]{1,2}\d{2,3}-\d{2}(?:-\d{2})?"
+    text = re.sub(rf"(?<!\d){clock}(?:\d{{9,15}}{money}(?!\d)|\d{{2}} \d{{3}} \d{{2}} \d{{2}}|" r"\(?\d{1,4}\)?[ (-]{1,2}\d{2,3}[ )-]{1,2}\d{2,3}-\d{2}(?:-\d{2})?"
                   r"|8[ (-]{1,2}\d{3}[ )-]{1,2}\d{3}[ -]?\d{2}[ -]?\d{2}|0\d{1,2}[ .-]{1,3}\d{3,4}[ .-]{1,3}\d{4})(?!\d)", "[телефон]", text)
+    text = CALL.sub(lambda m: m[0] if AFTER_SUM.match(m.string, m.end()) else m[1] + "[телефон]", text)
+    text = RUN.sub(lambda m: "[телефон]" if looks_like_phone(m) else m[0], text)
+    return re.sub(r"(?<!\d)(?:\+|00)?(?:992|998|996|7|8|48|82)[ (-]{1,2}\[телефон\]", "[телефон]", text)  # код страны отдельно от номера
 
 
 # корейские слова, которые в объявлениях пишут русскими буквами. Без перевода модель не понимает, что это за работа
@@ -558,14 +586,12 @@ def parse_answer(answer):
             if len(parts) > 2 and parts[2].upper() in COUNTRY_NAMES:
                 country = parts[2].upper()
         elif parts[0].rstrip(".").isdigit():
-            for i, p in enumerate(parts[1:], start=1):
-                found = next((t for t in TITLES if re.fullmatch(rf"\W*{t}\W*(\(.*\)\W*)?", p, re.I)), None)
-                if found:  # модель могла вернуть строку на каждую вакансию: важна самая опасная
-                    if verdict and list(TITLES).index(found) >= list(TITLES).index(verdict):
-                        break
+            seen = [(list(TITLES).index(t), i, t) for i, p in enumerate(parts[1:4], start=1) for t in TITLES if re.fullmatch(rf"\W*{t}\W*(\(.*\)\W*)?", p, re.I)]
+            if seen:  # слово «Нормально» могло быть и в названии вакансии, поэтому берём самую опасную оценку. То же, если строк несколько
+                order, i, found = min(seen)
+                if verdict is None or order < list(TITLES).index(verdict):
                     verdict = found
-                    reasons = [r.strip() for r in re.split(r";|(?<=\?)\s+(?=[А-ЯЁA-Z])", " ".join(parts[i + 1:])) if r.strip()]
-                    break
+                    reasons = [r.strip() for r in re.split(r";|(?<=\?)\s+(?=[А-ЯЁA-Z])", " ".join(parts[max(i for _, i, _ in seen) + 1:])) if r.strip()]
     if verdict is None or (verdict == "Нормально" and not reasons):  # 🟢 без единой причины - это неполный ответ
         raise BotError("Языковая модель: ответ не по формату")
     return verdict, reasons, agency, country
@@ -961,29 +987,37 @@ def item(reason):
     return "- " + reason[:1].upper() + reason[1:]
 
 
+def decide(ad, answer, texts, site=None):
+    """Оценка объявления: ответ модели плюс всё, что проверил код. Код делает её только строже.
+    Одна на русский и таджикский ответ и на скрипт подсчёта точности, чтобы они не разошлись."""
+    model, reasons, agency, country = parse_answer(answer)
+    country = country or new_country(ad)
+    rule, who = rules.find(ad, country), contacts.find(ad, country, site)
+    agency = contacts.legal(agency, who)
+    calm = model != "Подозрительно"
+    caught, found = contacts.accused(who, ad), danger(ad, texts) if calm else None
+    unknown = calm and unconfirmed(agency, country, ad)
+    why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if model == "Нормально" and not caught else None
+    verdict = "Подозрительно" if caught else "Проверить" if why else model
+    return SimpleNamespace(model=model, verdict=verdict, why=why, reasons=[r for r in reasons if not CODE.search(r)], codes=answer_codes(answer, reasons), agency=agency,
+                           country=country, rule=rule, who=who, caught=caught, danger=found, unknown=unknown and not (caught and calm))
+
+
 def check_ad(ad, site=None):
     try:
         answer = judge(ad)
     except BotError:
         return check_by_words(ad, False, site)
-    verdict, reasons, agency, country = parse_answer(answer)
-    country = country or new_country(ad)
-    rule, who = rules.find(ad, country), contacts.find(ad, country, site)
-    agency = contacts.legal(agency, who)
-    codes = answer_codes(answer, reasons)
-    reasons = [r for r in reasons if not CODE.search(r)]
-    one = verdict == "Нормально" and ONE in answer
-    unknown = verdict != "Подозрительно" and unconfirmed(agency, country, ad)
-    note, unfinished = ONE_NOTE if one else None, False
-    found = danger(ad, sys.modules[__name__]) if verdict != "Подозрительно" else None
-    caught = contacts.accused(who, ad)
-    if caught and verdict != "Подозрительно":
-        verdict, reasons, note, unknown = "Подозрительно", [], found[0] if found else None, False
-    elif found and verdict == "Проверить":  # модель спросила о другом, а опасную фразу не назвала
+    d = decide(ad, answer, sys.modules[__name__], site)
+    verdict, why, agency, country, found = d.verdict, d.why, d.agency, d.country, d.danger
+    rule, who, codes, caught, unknown = d.rule, d.who, d.codes, d.caught, d.unknown
+    reasons, note, unfinished = d.reasons, ONE_NOTE if d.model == "Нормально" and ONE in answer else None, False
+    if d.caught and d.model != "Подозрительно":
+        reasons, note = [], found[0] if found else None
+    elif found and d.model == "Проверить":  # модель спросила о другом, а опасную фразу не назвала
         note, reasons = found[0], list(dict.fromkeys(([found[1]] if found[1] else []) + reasons))
-    why = not_green(ad, agency, country, rule, who, unknown, found, one) if verdict == "Нормально" else None
-    if why:
-        verdict, reasons = "Проверить", []
+    elif why:
+        reasons = []
     if why == "опасное":
         note, reasons = found[0], [found[1]] if found[1] else []
     elif why == "почта":
@@ -1053,10 +1087,22 @@ def own_words(text):
     return words if len(re.findall(r"\w", words)) >= 10 and len(re.findall(r"\w", left)) >= 5 else ""
 
 
+CUT = 3500  # сообщение длиннее 4096 знаков Telegram режет на части
+
+
+def continued(text, chat_id):
+    """Продолжение длинного договора. В середине договора его примет может и не быть, но имена и суммы там те же."""
+    if len(text) < 300:
+        return False
+    before = [t["content"] for t in recall(chat_id) if t["role"] == "user"]
+    return bool(before) and before[-1] == TEXT_CUT
+
+
 def answer_text(text, chat_id, tajik=False):
     """Ответ на сообщение и текст, который нужно запомнить для разговора."""
-    if simple.contract(text) and not urgent(text):  # в договоре имя и адрес человека, обычным моделям такой текст не отправляем
-        return ((tj if tajik else sys.modules[__name__]).CONTRACT_TEXT if pdf_ready() else (tj if tajik else sys.modules[__name__]).CONTRACT_PHOTO_OFF), TEXT_HIDDEN
+    if (simple.contract(text) or continued(text, chat_id)) and not urgent(text):  # в договоре имя и адрес человека, обычным моделям такой текст не отправляем
+        texts = tj if tajik else sys.modules[__name__]
+        return (texts.CONTRACT_TEXT if pdf_ready() else texts.CONTRACT_PHOTO_OFF), TEXT_CUT if len(text) >= CUT else TEXT_HIDDEN
     link = links.find_link(text)
     if not link or urgent(text):  # о беде могли написать рядом со ссылкой
         return (talk_tj if tajik else talk)(text, chat_id), text
@@ -1123,6 +1169,7 @@ ONLY_CAPTION = "Фото прочитать не получилось, поэт�
 CONTRACT_PHOTO = "Проверил договор по {n} фото. Если в нём есть ещё страницы, пришлите все фото вместе, до 10 штук. По частям я могу пропустить важное."
 CONTRACT_PRIVATE = "Фото {n} похоже на личный документ, его я не проверял. Если это страница договора, закройте на ней личные данные и пришлите все фото ещё раз."
 CONTRACT_ALBUM = "Если среди фото была и вакансия, пришлите её отдельно."
+CAPTION_CONTRACT = "В подписи к фото похоже на текст договора. Его я не проверял и моделям ИИ не отправлял. Договор пришлите по фото или в PDF."
 CONTRACT_PHOTO_OFF = "Похоже, это договор, а не вакансия. Договоры я сейчас не проверяю."
 UNREAD = {"bad", "big", "blur", "many", "long"}  # фото без текста сюда не входит: это часто просто картинка к вакансии
 ALBUM_QUIET, ALBUM_WAIT = 2.5, 15  # сколько секунд ждать следующее фото альбома и сколько всего
@@ -1269,6 +1316,10 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
         answer = reply_to_contract_photos(pages, private, ad, in_tajik, chat_id, message_id)
         if answer != "":
             return answer and caption_warning(caption, in_tajik) + answer, MAIN_TJ if in_tajik else MAIN
+    warning = ""
+    if simple.contract(caption) or (simple.contract_signs(caption) and simple.contract(caption + "\n" + text)):  # договор в подписи: обычным моделям его не показываем
+        warning = words.CAPTION_CONTRACT + "\n\n" + caption_warning(caption, tajik)
+        caption = ""
     extra += ["long"] if len(text) > MAX_ALBUM_TEXT else []
     text = text[:MAX_ALBUM_TEXT]
     tajik = tajik or is_tajik(text)
@@ -1284,7 +1335,7 @@ def reply_to_photos(photos, caption, chat_id, message_id=None):
     words = tj if tajik else sys.modules[__name__]
     head = words.ALBUM.format(n=len(texts), text=seen) if len(texts) > 1 else words.PHOTO.format(text=seen)
     notes = album_notes(read, extra, words.ALBUM_NOTES)
-    return head + notes + "\n\n" + answer, MAIN_TJ if tajik else MAIN
+    return head + notes + "\n\n" + warning + answer, MAIN_TJ if tajik else MAIN
 
 
 # ---------- Договор в PDF ----------
@@ -1310,6 +1361,7 @@ READ_CONTRACT_PHOTOS = """Это фото страниц одного догов
 CONTRACT_TEXT = "Похоже, это текст договора. Договоры я проверяю только по фото или PDF, поэтому этот текст не проверял и моделям ИИ не отправлял. " \
                 "Сфотографируйте все страницы и пришлите вместе, до 10 фото, или отправьте PDF. Закройте на них номер паспорта и адрес. Если это вакансия, пришлите её скриншотом."
 TEXT_HIDDEN = "(человек прислал текст договора, его содержание не сохранено)"
+TEXT_CUT = "(человек прислал длинный текст договора, его содержание не сохранено)"  # следом могла прийти вторая часть
 PDF_WAIT = "Читаю договор, это займёт до минуты."
 PDF_ERRORS = {
     "empty": "Не получилось разобрать текст в этом файле. Пришлите PDF почётче.",
@@ -1581,25 +1633,15 @@ def check_ad_tj(ad, site=None):
         answer = judge(ad)
     except BotError:
         return check_by_words(ad, True, site)
-    verdict, reasons, agency, country = parse_answer(answer)
-    country = country or new_country(ad)
-    rule, who = rules.find(ad, country), contacts.find(ad, country, site)
-    agency = contacts.legal(agency, who)
-    codes = answer_codes(answer, reasons)
-    reasons = [r for r in reasons if not CODE.search(r)]
+    d = decide(ad, answer, tj, site)
+    verdict, why, reasons, codes, agency, country, found = d.verdict, d.why, d.reasons, d.codes, d.agency, d.country, d.danger
+    rule, who, caught, unknown = d.rule, d.who, d.caught, d.unknown
     if "КУРЕР" in codes and not re.search(r"крипт|трейд|влож|инвест|сармоя", ad, re.I):
         codes = [c for c in codes if c != "МАБЛАҒ"]  # у курьера чужие деньги, а не свои
-    if verdict == "Проверить" and "МАОШ" not in codes and not PAY.search(ad):
+    if d.model == "Проверить" and "МАОШ" not in codes and not PAY.search(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
-    unknown, alone = verdict != "Подозрительно" and unconfirmed(agency, country, ad), False  # alone - других вопросов нет
     unfinished = False
-    found = danger(ad, tj) if verdict != "Подозрительно" else None
-    caught = contacts.accused(who, ad)
-    if caught and verdict != "Подозрительно":
-        verdict, alone, unknown = "Подозрительно", True, False
-    why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if verdict == "Нормально" else None
-    if why:
-        verdict, alone = "Проверить", why in ("опасное", "правило", "агентство")
+    alone = why in ("опасное", "правило", "агентство") or bool(d.caught and d.model != "Подозрительно")  # других вопросов нет
     if why in ("почта", "реестр"):
         codes = ["НОМ"] if why == "почта" else [registry_problem(agency, country, ad)]
     elif why in ("часть", "одна модель"):
