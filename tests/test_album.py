@@ -176,7 +176,7 @@ def cases(where):
     same("лимит сообщений", bot.allowed(n + 14) and len(bot._history[n + 14]), 6)
     got = deliver(*[photo(n + 17, i, x) for i, x in enumerate("abcab", 1)])
     same("ровно пять фото", len(got) == 1 and "Прочитал 5 фото" in got[0] and "остальные" not in got[0])
-    texts["long"] = "Теплица в Норвегии, работа, зарплата 5000 евро. " + "Условия хорошие. " * 390
+    texts["long"] = "Теплица в Норвегии, работа, зарплата 5000 евро. " + " ".join(f"Условие {i * 7919} хорошее." for i in range(300))
     got = deliver(*[photo(n + 15, i, "long") for i in (1, 2, 3)])
     same("слишком много текста", len(got) == 1 and "проверил только начало" in got[0])
     pdf = {"chat": {"id": n + 16, "type": "private"}, "media_group_id": "p", "document": {"file_id": "x", "mime_type": "application/pdf"}}

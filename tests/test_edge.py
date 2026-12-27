@@ -133,7 +133,7 @@ def photos():
     check("фото: без текста", go(14, "ПУСТО", **jpg), bot.PHOTO_ERRORS["empty"])
     check("фото: модель недоступна", go(15, None, **jpg), bot.PHOTO_ERRORS["bad"])
     check("фото: размыто", go(21, "НЕЧЁТКО", **jpg), bot.PHOTO_ERRORS["blur"])
-    check("фото: длинный текст прочитан целиком", len(bot.read_photo(("big", 9, "image/jpeg"))) if reply.update(photo="Склад. " * 1500) is None else 0, len(("Склад. " * 1500).strip()))
+    check("фото: длинный текст прочитан целиком", len(bot.read_photo(("big", 9, "image/jpeg"))) if reply.update(photo=(long_ad := " ".join(f"Склад {i * 7919}." for i in range(900)))) is None else 0, len(long_ad))
     check("фото: не прочиталось, но есть подпись", "🔴" in go(16, "ПУСТО", caption="Склад в Польше, 2000 евро, предоплата за визу 300 евро", **jpg), True)
     check("фото: таджикский текст", bot.tj.TITLES["Подозрительно"] in go(17, "Дар Полша анбор, моҳе 5000 злотий, барои ҳуҷҷатҳо 200 евро", **jpg), True)
     good, ad = ad, "1 | Склад в Польше | Нормально | указана зарплата\nАГЕНТСТВО | нет | PL\nКОДЫ | ДИГАР"

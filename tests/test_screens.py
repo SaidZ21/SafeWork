@@ -133,7 +133,7 @@ def twins():
         check(f"тексты на двух языках: {name}", getattr(bot, name).keys() == getattr(tj, name).keys())
     check("слова реестров на двух языках", bot.registry.WORDS.keys() == tj.REGISTRY_WORDS.keys())
     check("готовый ответ на каждую беду на двух языках", bot.READY.keys() == bot.TROUBLE_TJ.keys() and set(bot.TROUBLE_TJ.values()) <= tj.ANSWERS.keys())
-    check("на каждое условие есть совет", {c for c, _ in simple.SIGNS} == bot.CAREFUL.keys())
+    check("на каждое условие есть совет", {c for c, _ in simple.SIGNS + simple.MORE} == bot.CAREFUL.keys())
     for c in bot.COUNTRY_INFO:
         check(f"справка {c}: дата и источник", all(re.search(r"(Проверено|Санҷида шуд) \d\d\.\d\d\.20\d\d\. (Источник|Манбаъ) \S", t[c]) for t in (bot.COUNTRY_INFO, tj.INFO)), bot.COUNTRY_INFO[c][-120:])
     check("тексты на двух языках: справки", bot.COUNTRY_INFO.keys() == tj.INFO.keys() == bot.FLAGS.keys() == bot.COUNTRY_OF.keys())
