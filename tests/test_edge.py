@@ -398,6 +398,40 @@ def photos():
     check("все заголовки выделены", len(p["entities"]), 3)
     bot.judge = lambda ad: "1 | С | Подозрительно | просят деньги; вакансия «Повар» — ПУЛ"
     check("служебные метки не видны", "ПУЛ" in bot.check_ad(ad), False)
+    for tajik, texts in ((False, bot), (True, bot.tj)):
+        check(f"подпись к договору, tj={tajik}", ("300 €" in bot.caption_warning("С меня просят 300 € за визу", tajik), texts.CAREFUL["деньги"] in bot.caption_warning("С меня просят 300 € за визу", tajik), bot.caption_warning("Проверьте договор", tajik)), (True, True, ""))
+        opened, bot.open_link = bot.open_link, lambda link: ("hh.ru", "Склад в Польше, 5000 злотых в месяц, график 5/2")
+        two = "https://hh.ru/vacancy/1 https://hh.ru/vacancy/2"
+        check(f"две ссылки, tj={tajik}", (texts.ONLY_FIRST in bot.answer_text(two, 1, tajik)[0], texts.ONLY_FIRST in bot.answer_text("https://hh.ru/vacancy/1 https://www.hh.ru/vacancy/1", 1, tajik)[0]), (True, False))
+        bot.open_link = opened
+    for r in bot.rules.RULES:
+        check(f"правило {r['id']} заполнено", (all(r[k] for k in ("country", "ru", "tj", "source", "checked", "days")), r["effect"] in ("yellow", "note"), bool(r["words"] or r.get("on")), ":" in r["ru"] + r["tj"]), (True, True, True, False))
+    seasonal = "Сбор клубники в Великобритании, 12 фунтов в час. "
+    for code, ad_text, want, color in (
+            ("KR", "Завод в Корее, 3 млн вон. Виза G-1 оформляется на месте", "KR-G1-PROMISE", "🟡"), ("KR", "Завод в Корее, 3 млн вон. Визы F4, G1", "KR-G1", "🟢"), ("KR", "Завод в Корее, G1 после 6 месяцев", None, "🟢"),
+            ("KR", "Завод в Корее, можно по K-ETA", "KR-KETA", "🟡"), ("KR", "Корея, набор по программе EPS, 2 млн вон", "KR-EPS", "🟡"),
+            ("PL", "Склад в Польше, можно по туристической визе", "PL-VISA", "🟡"), ("PL", "Склад в Польше, нужна польская виза", None, "🟢"), ("PL", "Польша, склад, оформим oświadczenie", "PL-OSWIADCZENIE", "🟡"),
+            ("PL", "Польша, mile widziane doświadczenie", None, "🟢"), ("PL", "Польша, склад. Комиссия за трудоустройство 10%", "PL-JOB-FEE", "🟡"), ("DE", "Склад в Германии. Комиссия за трудоустройство 500 евро", "DE-JOB-FEE", "🟡"),
+            ("PL", "Склад в Польше. За разрешение на работу 300 евро", "PL-PERMIT-FEE", "🟡"), ("AE", "Дубай, официант. Комиссия агентства 300 долларов", "AE-JOB-FEE", "🟡"),
+            ("UK", seasonal + "Пишите @uk_farm_jobs", "UK-MESSENGER", "🟡"), ("UK", seasonal + "Заявка на сайте hopslaboursolutions.com", None, "🟢"), ("UK", "Повар в Лондоне, 14 фунтов в час, пишите @london_job", None, "🟢")):
+        bot.judge = lambda ad, code=code: f"1 | Склад | Нормально | указана зарплата\nАГЕНТСТВО | нет | {code}"
+        check(f"правило для «{ad_text}»", (next((r["id"] for r, _ in bot.rules.find(ad_text, code)), None), bot.check_ad(ad_text)[0], bot.check_ad_tj(ad_text)[0]), (want, color, color))
+    late = bot.rules.find(seasonal + "Пишите @uk_farm_jobs", "UK", bot.rules.date(2030, 1, 1))
+    check("устаревшее правило не решает, а просит сверить", (bot.rules.stricter(late), "давно не сверял" in bot.law(late)[0], late[0][0]["ru"] in bot.law(late)[0]), (False, True, False))
+    bot.judge = lambda ad: "1 | Склад | Подозрительно | просят деньги"
+    check("правило не смягчает 🔴", bot.check_ad(seasonal + "Пишите @uk_farm_jobs")[0], "🔴")
+    bot.judge = lambda ad: "1 | Склад | Нормально | указана зарплата; уточните, подходят ли ваши документы"
+    for check_ad, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+        for need, codes in (("Документы: паспорт ЕС / биометрия Украины / польская виза D", ("ЕС", "УКРАИНА", "ПОЛЬША")), ("Документы: статус § 24", ("§24",)), ("Визы Н2, F4, F5", ("КОРЕЯ",)),
+                            ("Гражданство: любой страны, §24 тоже подходит", ()), ("Паспорт ЕС не нужен", ()), ("Берём граждан СНГ, паспорт ЕС или виза", ()), ("§24 не подходит", ()), ("Оформляем визу, паспорт ЕС не обязателен", ())):
+            got = check_ad("Склад, 2500 евро в месяц, график 5/2.\n" + need)
+            check(f"документы: {need}", (got[0], texts.FIT_END in got, [c for c in bot.PAPERS if "- " + texts.PAPERS[c] in got]), ("🟢", bool(codes), [c for c in bot.PAPERS if c in codes]))
+        check("общий совет про документы не повторяется", "подходят ли ваши документы" in bot.check_ad("Склад.\nДокументы: §24"), False)
+        for fee in ("Комиссия за трудоустройство 10%", "За трудоустройство берём 15% от первой зарплаты", "Комиссия за трудоустройство 100 евро", "Оригинал паспорта передаёте менеджеру", "Паспорт сдаёте администратору на хранение"):
+            check(f"не 🟢: {fee}", (check_ad("Склад, 2500 евро в месяц. " + fee)[0], fee in check_ad("Склад, 2500 евро в месяц. " + fee)), ("🟡", True))
+        for fine in ("Комиссия за трудоустройство 0%", "Комиссию за трудоустройство оплачивает работодатель", "Приведи друга, 200 евро за трудоустройство", "Официальное трудоустройство, 1800 евро",
+                     "Копию паспорта передайте менеджеру", "Передайте паспорт координатору для оформления визы", "Паспорт не отдавайте менеджеру"):
+            check(f"остаётся 🟢: {fine}", check_ad("Склад, 2500 евро в месяц. " + fine)[0], "🟢")
     bot.judge = lambda ad: "1 | Склад | Проверить | Кто нанимает?\nКОДЫ | КОРФАРМО"
     for check_ad, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
         got = check_ad("Склад в Польше, 5000 злотых в месяц. Предоплата за визу 300 евро")

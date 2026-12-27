@@ -56,6 +56,11 @@ def find_link(text):
     return link if link.lower().startswith("http") else "https://" + link
 
 
+def several(text):
+    """Прислали ли сразу несколько разных ссылок: открываем только первую, и об этом надо сказать."""
+    return len({m.rstrip(".,;:!?)]}'").lower().split("://")[-1].removeprefix("www.") for m in LINK.findall(text) if not PROMO.search(m)}) > 1
+
+
 def safe_address(host, port):
     """Проверенный внешний адрес сайта. Если хоть один адрес внутренний, сайт не открываем."""
     try:
