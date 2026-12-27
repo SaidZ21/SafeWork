@@ -897,8 +897,10 @@ def check_ad(ad):
     one = verdict == "Нормально" and ONE in answer
     unknown = verdict != "Подозрительно" and unconfirmed(agency, country, ad)
     note, unfinished = ONE_NOTE if one else None, False
-    found = danger(ad, sys.modules[__name__]) if verdict == "Нормально" else None
-    if found:
+    found = danger(ad, sys.modules[__name__]) if verdict != "Подозрительно" else None
+    if found and verdict == "Проверить":  # модель спросила о другом, а опасную фразу не назвала
+        note, reasons = found[0], list(dict.fromkeys(([found[1]] if found[1] else []) + reasons))
+    elif found:
         verdict, note, reasons = "Проверить", found[0], [found[1]] if found[1] else []
     elif verdict == "Нормально" and free_mail(ad):
         verdict = "Проверить"
@@ -987,6 +989,9 @@ def answer_text(text, chat_id, tajik=False):
         if own_words(text):
             return failed + "\n\n" + (talk_tj if tajik else talk)(own_words(text), chat_id), text
         return failed, text
+    if simple.contract(page):  # по ссылке открылся договор: в нём тоже имя и адрес человека
+        texts = tj if tajik else sys.modules[__name__]
+        return (texts.CONTRACT_TEXT if pdf_ready() else texts.CONTRACT_PHOTO_OFF), TEXT_HIDDEN
     long = len(page) > links.MAX_TEXT
     if long:
         page, _found.partial = page[:links.MAX_TEXT].strip(), True
@@ -1486,8 +1491,8 @@ def check_ad_tj(ad):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     unknown, alone = verdict != "Подозрительно" and unconfirmed(agency, country, ad), False  # alone - других вопросов нет
     unfinished = False
-    found = danger(ad, tj) if verdict == "Нормально" else None
-    if found:
+    found = danger(ad, tj) if verdict != "Подозрительно" else None
+    if found and verdict == "Нормально":
         verdict, alone = "Проверить", True
     elif verdict == "Нормально" and free_mail(ad):
         verdict, codes = "Проверить", ["НОМ"]
@@ -1506,7 +1511,10 @@ def check_ad_tj(ad):
     stop = verdict == "Подозрительно" and STOP & set(codes)
     blocks = [tj.TITLES[verdict]] + (not_checked(agency, country, ad, tajik=True) if verdict == "Нормально" else [])
     if found:
-        blocks += [found[0]] + ([tj.SUBTITLES[verdict] + "\n- " + found[1]] if found[1] else [])
+        more = [found[1]] if found[1] else []
+        if not alone:  # вопросы модели тоже нужны
+            more += [tj.PROBLEM.get(c) or tj.SIGNS[c][1] for c in list(dict.fromkeys(codes or []))[:3]]
+        blocks += [found[0]] + ([tj.SUBTITLES[verdict] + "\n" + "\n".join("- " + x for x in more)] if more else [])
     elif codes is None:
         blocks.append(tj.PART_NOTE if unfinished else tj.ONE_NOTE)
     elif verdict != "Нормально" and not alone:

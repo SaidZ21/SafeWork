@@ -161,6 +161,15 @@ def whole(number):
     return type(number) is int and number >= 0
 
 
+REST = re.compile(r"(?:\d+\s*(?:-?\s*час\w*|ч\b\.?)?\s*(?:\w+\s+){0,2}?)?(?:отдых\w*|выходн\w*)(?:\s+(?:не менее|минимум|от))?(?:\s*\d+\s*(?:час\w*|ч\b\.?|дн\w*|день))?(?:\s+(?:в|каждые)\s+(?:сутки|день|неделю|месяц))?", re.I)
+WORKING = re.compile(r"\d|смен|график|вахт|полный (?:рабочий )?день|пн|понедельник\w* по", re.I)
+
+
+def only_rest(text):
+    """«Отдых не менее 8 часов» и «выходной воскресенье» - это не часы работы, их нужно уточнить."""
+    return bool(REST.search(text)) and not WORKING.search(REST.sub(" ", text))
+
+
 def parse(answer, hide=lambda text: text):
     """Условия договора словарём. Любое отступление от схемы - Unclear: пропущенное могло быть опасным."""
     raw = load(answer)
@@ -181,6 +190,8 @@ def parse(answer, hide=lambda text: text):
             text = said(raw["facts"][key]["text"])
             if name == "ЗАРПЛАТА" and text and not re.search(r"\d", text):
                 text = None  # «по внутренним правилам» - это не зарплата
+            if name == "ЧАСЫ" and text and only_rest(text):
+                text = None
             data["facts"][name] = {"text": short(hide(text), 160), "page": int(raw["facts"][key]["page"])} if text else None
         for r in raw["risks"]:
             if not isinstance(r["quote"], str):

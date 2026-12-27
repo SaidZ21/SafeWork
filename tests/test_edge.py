@@ -64,10 +64,13 @@ def private():
     bot.ask_model = lambda messages, **k: asked.append((messages, k)) or "Ответ"
     bot.judge = lambda ad: asked.append((ad, {})) or "1 | a | Нормально | x"
     text = "ТРУДОВОЙ ДОГОВОР\nРаботодатель: ООО «Образец». Работник: Образцов Далер Саидович обязуется работать сварщиком."
+    opened, bot.open_link = bot.open_link, lambda link: ("example.com", text)
     for tajik, words in ((False, bot), (True, bot.tj)):
         for ready, want in ((True, words.CONTRACT_TEXT), (False, words.CONTRACT_PHOTO_OFF)):
             bot.pdf_ready = lambda ready=ready: ready
             check(f"договор текстом, tj={tajik}, оплачено={ready}", (bot.answer_text(text, 1, tajik)[0], asked), (want, []))
+            check(f"договор по ссылке, tj={tajik}, оплачено={ready}", (bot.answer_text("https://example.com/1", 1, tajik), asked), ((want, bot.TEXT_HIDDEN), []))
+    bot.open_link = opened
     bot.telegram = lambda *a, **k: {}
     bot.find_agency = bot.find_agency_tj = lambda name: "ПОИСК " + name
     for lang, words, trouble, chat in (("ru", bot, "У меня забрали паспорт", 771), ("tj", bot.tj, "Паспортамро гирифтанд", 772)):
@@ -395,6 +398,12 @@ def photos():
     check("все заголовки выделены", len(p["entities"]), 3)
     bot.judge = lambda ad: "1 | С | Подозрительно | просят деньги; вакансия «Повар» — ПУЛ"
     check("служебные метки не видны", "ПУЛ" in bot.check_ad(ad), False)
+    bot.judge = lambda ad: "1 | Склад | Проверить | Кто нанимает?\nКОДЫ | КОРФАРМО"
+    for check_ad, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+        got = check_ad("Склад в Польше, 5000 злотых в месяц. Предоплата за визу 300 евро")
+        check("🟡 показывает и предоплату, и вопросы модели", (got[0], "Предоплата за визу 300 евро" in got, texts.ASK_MONEY in got, got.count("\n- ")), ("🟡", True, True, 2))
+        got = check_ad("Склад в Польше, 5000 злотых в месяц. Предоплата не требуется")
+        check("🟡 без лишних вопросов о деньгах", texts.ASK_MONEY in got, False)
     check("в ответе нет двоеточий", ":" in p["text"], False)
     said.clear()
     bot.press({"id": "1", "data": "rules:PL:ru", "message": {"chat": {"id": 50, "type": "private"}}})

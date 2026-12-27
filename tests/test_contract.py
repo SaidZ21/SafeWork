@@ -83,6 +83,11 @@ def parsing():
         text = contract.report(contract.parse(answer(СРОК=empty)))
         check(f"срок «{empty}» - его в договоре нет", text.startswith("🟡") and "Не нашёл в договоре: срок." in text, text)
     check("«нет выходных» - это условие", contract.parse(answer(ЧАСЫ="нет выходных, 12 часов в день"))["facts"]["ЧАСЫ"]["text"].startswith("нет выходных"))
+    for rest in ("отдых не менее 8 часов в сутки", "выходной каждое воскресенье", "не менее 10 часов отдыха в день, один выходной в неделю"):
+        text = contract.report(contract.parse(answer(ЧАСЫ=rest)))
+        check(f"«{rest}» - это не часы работы", text.startswith("🟡") and "Не нашёл в договоре: часы" in text, text)
+    for hours in ("10 часов в день, 1 выходной", "8 ч/день, выходной вс", "Пн-пт 9-18, сб и вс выходные", "сменный график, выходные по графику", "вахта 60/30, выходных нет"):
+        check(f"«{hours}» - это часы работы", contract.parse(answer(ЧАСЫ=hours))["facts"]["ЧАСЫ"] is not None)
     for words in (contract.WORDS, tj.CONTRACT):
         text = contract.report(contract.parse(answer(risks=[("ВОЕННЫЙ", "приказы командира воинской части")])), words)
         check("военный договор советует не подписывать совсем", words["never"] in text and words["stop"] not in text, text)
