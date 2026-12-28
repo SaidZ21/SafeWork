@@ -2,10 +2,11 @@
 
 Бот её не вызывает и о ней не знает. Модель смотрит те же вакансии, что и бот, во время проверок и учится на них (learn.py).
 
-Оценка - среднее трёх частей:
+Оценка складывается из трёх частей:
 - слова и фразы, выученные на полусинтетике (data/weights.json.gz), эта часть не меняется;
 - маленькая нейросеть rubert-tiny2, дообученная на том же (data/net.onnx), тоже не меняется;
-- слова и фразы, выученные на настоящих вакансиях (data/learned.json.gz). Эта часть учится после каждой проверки.
+- слова и фразы, выученные на настоящих вакансиях (data/learned.json.gz). Эта часть учится после каждой проверки,
+  и её доля в оценке самая большая.
 
 Попробовать: pip install -r model/requirements.txt, потом python model/own_model.py "текст объявления"
 """
@@ -114,8 +115,11 @@ def chance(text, learned=None, parts=None):
         return None
     if learned is None and (FOLDER / "learned.json.gz").exists():
         learned = read_weights(FOLDER / "learned.json.gz")
-    parts = [*parts, by_words(text, learned)] if learned else parts
-    return sum(parts) / len(parts)
+    calm = sum(parts) / len(parts)
+    if not learned:
+        return calm
+    share = learned.get("share", 1 / 3)  # доля выученной части в оценке хранится вместе с её весами
+    return (1 - share) * calm + share * by_words(text, learned)
 
 
 if __name__ == "__main__":

@@ -1,15 +1,19 @@
 """Учит свою модель на вакансиях из проверок бота. На самого бота это не влияет.
 
 Как проходит каждая новая проверка:
-1. Модель сначала угадывает вакансии, на которых ещё не училась. Так она каждый раз сдаёт новый экзамен.
-2. Тот же экзамен сдаёт кандидат, то есть версия, обученная после прошлой проверки. Он становится новой версией,
-   только если пропустил обмана не больше, зря предупредил не чаще и хотя бы в одном стал лучше.
-3. На всех вакансиях, вместе с новыми, учится следующий кандидат. Он ждёт следующей проверки.
+1. Вакансии делятся на две части. Случайные идут в экзамен (data/exam.csv), и на них модель не учится никогда.
+   Остальные идут в учёбу: их выбирает сама модель или они похожи на обман, который она пропустила.
+2. На всей учёбе, вместе с новой, учится кандидат. Вакансии, похожие на экзаменационные, он не видит.
+3. Нынешняя версия и кандидат сдают один и тот же экзамен. Кандидат становится новой версией, только если
+   пропустил обмана не больше, зря предупредил не чаще и хотя бы в одном стал лучше.
+
+Первые шесть проверок прошли до появления экзамена: модель угадывала новые вакансии, а потом училась на них.
 
 Учится модель на оценках разметчиков, а не на ответах бота. Спорные вакансии в учёбу и в счёт не идут.
 Сообщения людей, которые пользуются ботом, сюда не попадают никогда: только открытые вакансии.
 
-python model/learn.py новые.csv   добавить проверку, нужны столбцы: ссылка, разметка 1, разметка 2
+python model/learn.py новые.csv   добавить проверку, нужны столбцы: ссылка, разметка 1, разметка 2, отбор
+                                  (отбор: экзамен, выбрала модель, похожа на пропуск, случайная)
 python model/learn.py --replay    пройти всю историю заново
 """
 import csv
@@ -25,10 +29,11 @@ from pathlib import Path
 import own_model
 
 DATA, TEXTS = own_model.FOLDER, own_model.ROOT / "texts"  # тексты вакансий чужие, поэтому лежат только на компьютере, в git их нет
-RUNS, JOURNAL, LEARNED, WAITS = DATA / "runs.csv", own_model.ROOT / "journal.csv", DATA / "learned.json.gz", DATA / "candidate.json.gz"
-FIELDS = ["проверка", "ссылка", "разметка 1", "разметка 2", "бот", "отпечаток"]
+RUNS, EXAM, JOURNAL, LEARNED, WAITS = DATA / "runs.csv", DATA / "exam.csv", own_model.ROOT / "journal.csv", DATA / "learned.json.gz", DATA / "candidate.json.gz"
+FIELDS = ["проверка", "ссылка", "разметка 1", "разметка 2", "бот", "отпечаток", "отбор"]
 COLUMNS = ["проверка", "вакансий", "опасных", "обычных", "нашла обман", "зря предупредила", "кандидат нашёл", "кандидат зря", "решение", "училась на"]
-BAD, FINE = "Подозрительно", "Нормально"
+BAD, FINE, TEST = "Подозрительно", "Нормально", "экзамен"
+HALF = 0.5  # с появлением экзамена выученная часть даёт половину оценки, раньше давала треть
 
 
 def read(path):
@@ -104,6 +109,11 @@ def fresh(items, seen):
     return out
 
 
+def apart(items, test):
+    """Учёба без вакансий, похожих на экзаменационные."""
+    return [x for x in items if not any(len(x["words"] & t["words"]) > .3 * len(x["words"] | t["words"]) for t in test)]
+
+
 def names(texts):
     """Имена, города и страны: слова, которые почти всегда пишут с большой буквы. Модель должна узнавать обман, а не людей и места."""
     big, small = Counter(), Counter()
@@ -113,7 +123,7 @@ def names(texts):
     return {w for w, n in big.items() if n >= 9 * small[w]}
 
 
-def teach(items):
+def teach(items, share=None):
     """Веса слов и фраз, выученные на этих вакансиях, или None, если примеров обмана слишком мало."""
     answers = [x["answer"] for x in items]
     if sum(answers) < 5 or len(set(answers)) < 2:
@@ -128,7 +138,7 @@ def teach(items):
                           TfidfVectorizer(analyzer=lambda t: own_model.pieces(" ".join(w for w in t.split() if not latin.search(w) and w.strip(".,:;!?()«»-") not in skip)), min_df=5, sublinear_tf=True))
     table = features.fit_transform(texts)
     judge = LogisticRegression(C=10, class_weight="balanced", max_iter=3000).fit(table, answers)
-    weights, start = {"bias": round(float(judge.intercept_[0]), 4)}, 0
+    weights, start = {"bias": round(float(judge.intercept_[0]), 4), **({"share": share} if share else {})}, 0
     for name, (_, part) in zip(("word", "char"), features.transformer_list):
         found = part.get_feature_names_out()
         weights[name] = {p: [round(float(i), 3), round(float(w), 3)] for p, i, w in zip(found, part.idf_, judge.coef_[0][start:start + len(found)])}
@@ -158,28 +168,46 @@ def step(name, items, seen, current, waits):
     return row, waits if taken else current, teach(seen + items)
 
 
+def compete(name, items, test, current):
+    """Проверка с отдельным экзаменом. Возвращает (строка журнала, текущая версия, кандидат)."""
+    study = apart(items, test)
+    waits = teach(study, HALF)
+    old, try_new = exam(test, current), exam(test, waits) if waits else None
+    taken = bool(try_new and better(try_new, old))
+    danger = sum(x["answer"] for x in test)
+    row = dict(zip(COLUMNS, [name, len(test), danger, len(test) - danger, *old, *(try_new or ("", "")), "нет кандидата" if not try_new else "принят" if taken else "отклонён", len(study)]))
+    return row, waits if taken else current, waits
+
+
 def main(path):
-    rows = read(RUNS) if RUNS.exists() else []
+    rows, tests = (read(p) if p.exists() else [] for p in (RUNS, EXAM))
     if path == "--replay":
-        journal, seen, current, waits = [], [], None, None
+        journal, seen, test, current, waits = [], [], [], None, None
         for name in dict.fromkeys(r["проверка"] for r in rows):
             items = prepare([r for r in rows if r["проверка"] == name])
-            row, current, waits = step(name, items, seen, current, waits)
+            if any(r["проверка"] == name for r in tests):  # экзамен копится: старые случайные вакансии остаются в нём
+                test += fresh(prepare([r for r in tests if r["проверка"] == name]), test)
+                row, current, waits = compete(name, seen + items, test, current)
+            else:
+                row, current, waits = step(name, items, seen, current, waits)
             seen += items
             journal.append(row)
             print(row)
     else:
-        today, known = f"{date.today():%d.%m.%Y}", {r["ссылка"] for r in rows}
+        today, known = f"{date.today():%d.%m.%Y}", {r["ссылка"] for r in rows + tests}
         name = f"{today}, {len({r['проверка'] for r in rows if r['проверка'].startswith(today)}) + 1}"  # за день проверок бывает несколько
         added = [{**dict.fromkeys(FIELDS, ""), **{k: v for k, v in r.items() if k in FIELDS}, "проверка": name} for r in read(path) if r["ссылка"] not in known]
         for r in added:
             text = text_of(r)
             r["отпечаток"] = mark(text) if text else ""
         journal = read(JOURNAL) if JOURNAL.exists() else []
-        row, current, waits = step(name, prepare(added), prepare(rows), *(own_model.read_weights(p) if p.exists() else None for p in (LEARNED, WAITS)))
+        tests += [r for r in added if r["отбор"] == TEST]
+        rows += [r for r in added if r["отбор"] != TEST]
+        row, current, waits = compete(name, prepare(rows), fresh(prepare(tests), []), own_model.read_weights(LEARNED) if LEARNED.exists() else None)
         journal.append(row)
         print(row)
-        write(RUNS, rows + added, FIELDS)
+        write(RUNS, rows, FIELDS)
+        write(EXAM, tests, FIELDS)
     write(JOURNAL, journal, COLUMNS)
     for where, weights in ((LEARNED, current), (WAITS, waits)):
         if weights:

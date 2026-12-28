@@ -49,6 +49,7 @@ for new, old, want in (((10, 6), (10, 7), True), ((11, 7), (10, 7), True), ((10,
 item = lambda text, answer: {"text": text, "answer": answer, "parts": (.5, .5), "words": learn.shingles(text)}  # noqa: E731
 check("почти одинаковые вакансии экзамен не считает дважды", len(learn.fresh([item(FINE[0], 0), item(FINE[0] + " Звоните!", 0), item(FINE[1], 0)], [])), 2)
 check("уже виденные вакансии в экзамен не идут", learn.fresh([item(FINE[0], 0)], [item(FINE[0], 0)]), [])
+check("похожее на экзамен в учёбу не идёт", [x["text"] for x in learn.apart([item(FINE[0] + " Звоните!", 0), item(FINE[1], 0)], [item(FINE[0], 0)])], [FINE[1]])
 check("мало примеров обмана: учиться рано", learn.teach([item(t, 1) for t in SCAM] + [item(t, 0) for t in FINE]), None)
 people = [item(f"{t} Оформление платное. Звоните, Гульнара, город Познань, nostrum {n}", 1) for n in range(3) for t in SCAM] + [item(f"{t} Пишите, Гульнара, город Познань {n}", 0) for n in range(3) for t in FINE]
 taught = learn.teach(people)
@@ -57,8 +58,12 @@ check("имён, городов и названий фирм в словаре �
 for path in (learn.LEARNED, learn.WAITS):
     saved = own_model.read_weights(path)
     check(f"в файле {path.name} нет телефонов и почты", [w for w in (*saved["word"], *saved["char"]) if re.search(r"[a-z@_]|\d{4,}", w)], [])
-rows = learn.read(learn.RUNS)
-check("в таблице только ссылки, оценки и отпечатки", (list(rows[0]), all(re.fullmatch(r"https://(?:t\.me|amountwork\.com)/\S+", r["ссылка"]) and len(r["отпечаток"]) == 16 for r in rows)), (learn.FIELDS, True))
+check("доля выученной части хранится с весами", [learn.teach(people, share).get("share") for share in (None, .5)], [None, .5])
+half, third = ({"bias": 0, "word": {}, "char": {}, **more} for more in ({"share": .5}, {}))
+check("доля выученной части в оценке", [round(own_model.chance(FINE[0], w, (1, 1)), 3) for w in (half, third)], [.75, .833])
+rows, tests = learn.read(learn.RUNS), learn.read(learn.EXAM)
+check("в таблицах только ссылки, оценки и отпечатки", (list(rows[0]), list(tests[0]), all(re.fullmatch(r"https://(?:t\.me|amountwork\.com)/\S+", r["ссылка"]) and len(r["отпечаток"]) == 16 for r in rows + tests)), (learn.FIELDS, learn.FIELDS, True))
+check("экзамен отдельно от учёбы", ({r["ссылка"] for r in rows} & {r["ссылка"] for r in tests}, {r["отбор"] for r in tests}, learn.TEST in {r["отбор"] for r in rows}), (set(), {learn.TEST}, False))
 
 print(f"Сбоев: {bad}")
 sys.exit(bool(bad))
