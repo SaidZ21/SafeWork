@@ -2,7 +2,7 @@ name: Своя модель
 
 on:
   push:
-    branches: [main, svoya-model]
+    branches: [main]
     paths: ["model/**"]
   workflow_dispatch:
 
