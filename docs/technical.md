@@ -96,6 +96,8 @@ python bot.py
 | [`data/labels_new.csv`](../data/labels_new.csv), [`data/bot_answers_new.txt`](../data/bot_answers_new.txt), [`data/bot_answers_new_v5.txt`](../data/bot_answers_new_v5.txt) | 48 новых объявлений из Telegram: разметка, ответы версии 4 и версии 5 |
 | [`data/labels_v5.csv`](../data/labels_v5.csv), [`results/v5.txt`](../results/v5.txt) | 87 объявлений для версии 5: разметка и ответы |
 | [`results/current.txt`](../results/current.txt) | Ответы текущей версии на все объявления из Telegram |
+| [`data/labels_blind.csv`](../data/labels_blind.csv) | 78 вакансий, проверенных вслепую 28.12.2026: ссылки, две разметки и ответы бота |
+| [`docs/failures.md`](failures.md) | Что делать, если бот сломался |
 | [`data/human_labels_new.csv`](../data/human_labels_new.csv) | Независимая анонимная оценка 48 новых объявлений |
 | [`results/agreement.py`](../results/agreement.py) | Считает согласие независимой разметки с эталоном и между разметчиками |
 | [`check_registry.py`](../check_registry.py) | Ищет агентство или работодателя в официальных реестрах стран |
