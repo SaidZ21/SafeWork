@@ -118,7 +118,12 @@ def safe():
     del os.environ["OWN_MODEL"]
     own_model._ready = ready
     files = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))["functions"]
-    check("сервер получит код и файлы модели", all("own_model.py" in f["includeFiles"] for f in files.values()) and all(f"data/own_model/{f.name}" in files["api/index.py"]["includeFiles"] for f in own_model.FOLDER.iterdir() if f.suffix != ".md"))
+    names = {api: f["includeFiles"] for api, f in files.items()}
+    sent = {api: {str(p.relative_to(ROOT)).replace("\\", "/") for mask in line.strip("{}").split(",") for p in ROOT.glob(mask)} for api, line in names.items()}
+    check("список файлов не длиннее 256 знаков, иначе Vercel не соберёт бота", all(len(line) <= 256 for line in names.values()), names)
+    needed = {p.name for p in ROOT.glob("*.py")} | {p.name for p in ROOT.glob("prompt*.md")} | {"data/contacts.json", "data/registry_ru.json", "data/rules.json"}
+    check("сервер получит весь код бота", all(needed <= got for got in sent.values()), sent)
+    check("сервер получит файлы модели", {f"data/own_model/{n}" for n in ("net.onnx", "tokenizer.json", "weights.json.gz")} <= sent["api/index.py"], sent)
 
 
 # объявления придуманы для проверки
