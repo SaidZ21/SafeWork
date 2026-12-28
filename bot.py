@@ -693,10 +693,20 @@ def item(reason):
     return "- " + reason[:1].upper() + reason[1:]
 
 
+FALSE_CODE = {"ПУЛ": "pays", "АРТИШ": "war", "НОМ": "brand", "ДАРОМАД": "rich"}  # метка причины - что проверил simple.groundless
+
+
 def decide(ad, answer, texts, site=None):
-    """Оценка объявления: ответ модели плюс всё, что проверил код. Код делает её только строже.
+    """Оценка объявления: ответ модели плюс всё, что проверил код. Код делает её строже. Мягче только в одном случае: модель поставила 🔴,
+    а причины в тексте нет (simple.groundless). Тогда 🟡 с вопросом, но не 🟢.
     Одна на русский и таджикский ответ и на скрипт подсчёта точности, чтобы они не разошлись."""
     model, reasons, agency, country = parse_answer(answer)
+    codes, doubt = answer_codes(answer, reasons), None
+    if model == "Подозрительно" and not partial() and not danger(ad, texts):
+        reasons, doubt, false = simple.groundless(ad, reasons, agency)
+        codes = [c for c in codes if FALSE_CODE.get(c) not in false]  # выдуманную причину не показываем
+    if doubt:
+        model, reasons, codes = "Проверить", [PROBLEM[doubt], ru.WHO_HIRES], [doubt, "КОРФАРМО"]
     country = country or new_country(ad)
     rule, who = rules.find(ad, country), contacts.find(ad, country, site)
     agency = contacts.legal(agency, who)
@@ -705,7 +715,7 @@ def decide(ad, answer, texts, site=None):
     unknown = calm and unconfirmed(agency, country, ad)
     why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if model == "Нормально" and not caught else None
     verdict = "Подозрительно" if caught else "Проверить" if why else model
-    return SimpleNamespace(model=model, verdict=verdict, why=why, reasons=[r for r in reasons if not CODE.search(r)], codes=answer_codes(answer, reasons), agency=agency,
+    return SimpleNamespace(model=model, verdict=verdict, why=why, reasons=[r for r in reasons if not CODE.search(r)], codes=codes, agency=agency,
                            country=country, rule=rule, who=who, caught=caught, danger=found, unknown=unknown and not (caught and calm))
 
 
