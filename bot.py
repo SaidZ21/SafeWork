@@ -650,7 +650,7 @@ def prove(ad, answer):
     Тот же вопрос задаёт про 🟡, когда неясны только мелочи (minor.py): без обмана в тексте это 🟢 с советом. Когда второй вопрос остался без ответа, оценку не трогаем."""
     verdict, reasons = parse_answer(answer)[:2]
     small = verdict == "Проверить" and minor.only(ad, reasons)
-    if not small and (verdict != "Подозрительно" or any(code != "вычет" for code, _ in simple.signs(ad))):
+    if not small and (verdict != "Подозрительно" or simple.proofs(ad)):
         return answer
     text, gemini = hide_personal(ad), with_spare([m for m in models() if is_gemini(m)])
     if small and not gemini:
@@ -660,6 +660,8 @@ def prove(ad, answer):
         if small:
             return answer + CLEAN if proof.clean(said) else answer
         found = proof.check(said, text)
+        if found and found[0] == "НЕТ" and proof.clean(said) and found[1] and minor.only(ad, [found[1]]):
+            return answer + proof.line(found) + CLEAN  # обмана в тексте нет, спросить осталось мелочь, и сам код ничего рискованного не видит
     except BotError as e:
         print(f"доказательство: {e}", file=sys.stderr)
         return answer
@@ -725,7 +727,7 @@ def phrase(ad, verdict, shown, texts):
     """Фраза из объявления, на которой держится 🔴, или None. Её нашла модель во втором вопросе или сам код."""
     if verdict != "Подозрительно":
         return None
-    part = shown[2] if shown and shown[0] == "ДА" else next((hide_personal(p) for code, p in simple.signs(ad) if code != "вычет"), None)
+    part = shown[2] if shown and shown[0] == "ДА" else next((hide_personal(p) for _, p in simple.proofs(ad)), None)
     return texts.QUOTE.format(part.replace("«", "").replace("»", "").strip()) if part else None
 
 
@@ -740,7 +742,7 @@ def decide(ad, answer, texts, site=None):
         reasons, codes = [title], [code]
     elif model == "Подозрительно" and shown and not partial():
         model, reasons, codes = "Проверить", [shown[1] or ru.PROBLEM["fits"], ru.WHO_HIRES], ["fits", "КОРФАРМО"]
-    elif model == "Подозрительно" and not partial() and not any(code != "вычет" for code, _ in simple.signs(ad)):
+    elif model == "Подозрительно" and not partial() and not simple.proofs(ad):
         reasons, doubt, false = simple.groundless(ad, reasons, agency)
         codes = [c for c in codes if FALSE_CODE.get(c) not in false]  # выдуманную причину не показываем
     if doubt:
@@ -751,7 +753,7 @@ def decide(ad, answer, texts, site=None):
     calm = model != "Подозрительно"
     caught, found = contacts.accused(who, ad), danger(ad, texts) if calm else None
     unknown = calm and unconfirmed(agency, country, ad)
-    small = model == "Проверить" and CLEAN in answer and not shown and not caught and not found
+    small = model == "Проверить" and CLEAN in answer and not caught and not found
     why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if (model == "Нормально" or small) and not caught else None
     if small:
         small, why = not why, None  # есть другая причина для 🟡 - оставляем её вместе с вопросами модели

@@ -31,6 +31,14 @@ ABOUT = {  # о чём обязательно должна быть цитата
     11: re.compile(r"\d|плат|бонус|деньг|процент|вознагражд|служб|контракт|военн|пул|pay|\$|€|₽", re.I),
     5: re.compile(r"виз|договор|докум|биометр|биопаспорт|легал|турист|оформ|разреш|официал|ч[её]рную|границ|g-?1|k-?eta|контракт|статус|убежищ|беженц|гражд|паспорт|шартнома|раводид|ҳуҷҷат|visa|contract|permit|border|document|cash", re.I),
 }
+# известная компания для признака 15: без такого названия почта на бесплатном сервисе - обычное дело для маленькой фирмы
+BRAND = re.compile(r"amazon|амазон|nestl|нестле|\bdhl\b|\bups\b|fedex|\bikea|икеа|\blidl|лидл|kaufland|\bbmw\b|бмв|mercedes|мерседес|volkswagen|фольксваген|\baudi\b|porsche|tesla|тесла|samsung|самсунг|hyundai|х[её]ндай|\blg\b"
+                   r"|coca|кока|pepsi|пепси|mcdonald|макдональд|starbucks|старбакс|marriott|марриотт|hilton|хилтон|hyatt|хаятт|emirates|\bzara\b|h&m|adidas|адидас|\bnike\b|siemens|сименс|bosch|\bбош\b|apple|google|яндекс|yandex|\bozon|озон\b|wildberries|вайлдберриз"
+                   r"|газпром|сбер|роснефт|лукойл|магнит\b|пят[её]рочк|milka|милка|ferrero|lindt|philips|unilever|procter|airbus|boeing|walmart|carrefour|decathlon|tesco|costco", re.I)
+WAGE = re.compile(r"зарплат|\bзп\b|з/п|оклад|маош|\d\s*(?:€|₽|руб\w*|евро)?\s*(?:/|в)\s*(?:недел|месяц|мес\b|час|день|смен)", re.I)
+# слова о плате, которых не бывает в обычной фразе про зарплату
+FEE = re.compile(r"услуг|стоимост|стоит|взнос|сбор|депозит|залог|задат|предоплат|комисси|оформл|\bвиз|приглашени|удерж|вычет|вычит|\bс\s+(?:\w+\s+)?(?:зарплат|зп)|\bиз\s+(?:\w+\s+)?(?:зарплат|зп)|заплат|\bплат[ия]т|оплати|перевед|внес|\bотда|платн|половин", re.I)
+OWN_WAY = re.compile(r"расход\w*[^.\n]{0,20}(?:перел[её]т|билет|дорог|виз)", re.I)  # билет и визу человек часто оплачивает сам, это не плата посреднику
 SKILLED = re.compile(r"электрик|столяр|сварщ|водител|инженер|врач|программист|механик|техник|прораб|бухгалтер|каменщ|монтажник|маляр|плиточник|бригадир", re.I)
 EASY = re.compile(r"без\s+опыта|опыт\w*\s+(?:не\s|необяз)|удал[её]н|онлайн", re.I)
 
@@ -100,8 +108,14 @@ def check(answer, ad):
         return "НЕТ", "", ""  # таких слов в объявлении нет: модель их придумала
     if number in ABOUT and not ABOUT[number].search(" ".join(real)):
         return "НЕТ", "", ""
+    if number == 1 and (all(WAGE.search(q) and not FEE.search(q) for q in real) or OWN_WAY.search(" ".join(real)) and not re.search(r"услуг|агентств|посредник|менеджер|оформл", " ".join(real), re.I)):
+        return "НЕТ", "", ""  # фраза о том, сколько и когда платят человеку, или о билете за свой счёт
+    if number == 5 and all(re.search(r"\bпом(?:о[гщж]|ага)\w*", q, re.I) and not re.search(r"\bбез\b|g-?1|k-?eta|турист|на\s+месте|прибыти", q, re.I) for q in real):
+        return "НЕТ", "", ""  # помощь с визой - это не работа без визы
     if number == 12 and not (simple.WAR.search(ad) and simple.WAR.search(" ".join(real))):
         return "НЕТ", "", ""  # полицейский или военный билет для приёма на работу - не военная служба
+    if number == 15 and not BRAND.search(ad):
+        return "НЕТ", "", ""
     if number == 15 and not re.search(r"[a-zа-яё]{3}", re.sub(r"\[?\bпочта\b.*|\S*@\S*|gmail\S*|\w+\.(?:ru|com)", "", " ".join(real), flags=re.I), re.I):
         return "НЕТ", "", ""  # почта есть, а какая компания известная, модель не показала
     if number == 14 and SKILLED.search(ad) and not EASY.search(ad):
