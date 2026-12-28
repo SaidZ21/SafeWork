@@ -197,6 +197,8 @@ gate, answers = threading.Barrier(2, timeout=.3), [FINE, FINE.replace("Норм�
 
 
 def slow(prompt, *a, **k):
+    if "Признаки обмана:" in prompt:  # второй вопрос после 🔴
+        return ""
     try:
         gate.wait()
     except threading.BrokenBarrierError:
@@ -294,6 +296,35 @@ for code, bad_text, fine_text in (
         ("армия", "Охранник в зону КТО, 260 000 рублей", "Кто хочет работать, пишите"), ("нелегально", "Виза: Не обязательно", "Виза: обязательна"),
         ("нелегально", "Любые визы, принимаем также нелегалов", "Нужна виза F4 или H2")):
     check(f"новый признак {code}", (code in dict(simple.signs(bad_text)), code in dict(simple.signs(fine_text))), (True, False))
+
+# второй вопрос: 🔴 держится только на словах из объявления
+import proof  # noqa: E402
+RED = "1 | Склад | Подозрительно | сомнительная вакансия\nАГЕНТСТВО | нет | DE\nКОДЫ | ПУЛ"
+SHOP = "Склад в Германии, 1900 евро в месяц, только для граждан Украины. Нашу помощь оплатите после приезда, 150 евро. Известная фирма, пишите на shop@gmail.com"
+for said, want in (("ДА | 1 | Нашу помощь оплатите после приезда, 150 евро", "🔴"), ("ДА | 1 | помощь оплатить после приезда 150 евро", "🔴"), ("ДА | 1 | переведите 300 евро на карту менеджера", "🟡"), ("НЕТ | Кто нанимает?", "🟡"),
+                   ("НЕТ", "🟡"), ("ДА | 14 | 1900 евро в месяц", "🟡"), ("ДА | 12 | только для граждан Украины", "🟡"), ("ДА | 15 | shop@gmail.com", "🟡"), ("ДА | 77 | Склад в Германии", "🔴"), ("не знаю", "🔴"), ("", "🔴")):
+    for tajik, check_one in ((False, bot.check_ad), (True, bot.check_ad_tj)):
+        fresh()
+        bot.ask_model = lambda prompt, *a, said=said, **k: said if "Признаки обмана:" in prompt else RED
+        answer = check_one(SHOP + " " * len(said))
+        check(f"второй вопрос, {said!r}, tj={tajik}", answer[:1], want)
+        if said.startswith("ДА | 1 | Нашу") and not tajik:
+            check("человек видит фразу из объявления", "«Нашу помощь оплатите после приезда, 150 евро»" in answer, True)
+
+
+def down(prompt, *a, **k):
+    if "Признаки обмана:" in prompt:
+        raise bot.BotError("нет связи")
+    return RED
+
+
+fresh()
+bot.ask_model = down
+check("второй вопрос без ответа: 🔴 остаётся", bot.check_ad(SHOP)[:1], "🔴")
+fresh()
+bot.ask_model = lambda prompt, *a, **k: (asked.append(prompt), RED)[1]
+check("код сам нашёл опасное: второй раз не спрашиваем", (bot.check_ad("Склад, 1900 евро. Предоплата 200 евро за оформление документов.")[:1], len(asked)), ("🔴", 1))
+bot.ask_model = keep
 
 print(f"Сбоев: {bad}")
 sys.exit(bool(bad))

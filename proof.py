@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import simple
+
 PROMPT = Path(__file__).resolve().parent / "prompt_proof.md"
 LINE = "ДОКАЗАТЕЛЬСТВО"
 SIGNS = {  # номер в prompt_proof.md -> (что увидит человек, метка для таджикского ответа)
@@ -23,6 +25,8 @@ SIGNS = {  # номер в prompt_proof.md -> (что увидит челове�
     15: ("Известная компания, а почта личная", "НОМ"),
 }
 RICH = {9: 2500, 14: 4000}  # с какой суммы в месяц доход считается слишком большим
+SKILLED = re.compile(r"электрик|столяр|сварщ|водител|инженер|врач|программист|механик|техник|прораб|бухгалтер|каменщ|монтажник|маляр|плиточник|бригадир", re.I)
+EASY = re.compile(r"без\s+опыта|опыт\w*\s+(?:не\s|необяз)|удал[её]н|онлайн", re.I)
 
 
 def question(ad):
@@ -31,6 +35,15 @@ def question(ad):
 
 def plain(text):
     return re.sub(r"[^a-zа-яё0-9ғӣқӯҳҷ]+", "", text.lower().replace("ё", "е"))
+
+
+def is_real(quote, ad):
+    """Есть ли такие слова в объявлении. Модель иногда меняет окончание или порядок слов, поэтому хватает трёх четвертей слов."""
+    whole = plain(ad)
+    if len(plain(quote)) >= (3 if re.search(r"\d", quote) else 5) and all(plain(x) in whole for x in re.split(r"…|\.{3}", quote)):
+        return True
+    words = [w[:5] for w in re.findall(r"[a-zа-яё0-9ғӣқӯҳҷ]{4,}", quote.lower())]
+    return len(words) >= 3 and sum(w in ad.lower() for w in words) >= .75 * len(words)
 
 
 def check(answer, ad):
@@ -42,11 +55,17 @@ def check(answer, ad):
     number = re.search(r"\d+", parts[1]) if len(parts) > 2 else None
     if not number or int(number[0]) not in SIGNS:
         return None
-    number, whole = int(number[0]), plain(ad)
+    number = int(number[0])
     quotes = [q.strip(" «»\"'“”") for part in parts[2:] for q in part.split("~")]
-    real = [q for q in quotes if len(plain(q)) >= 5 and all(plain(x) in whole for x in re.split(r"…|\.{3}", q))]
+    real = [q for q in quotes if is_real(q, ad)]
     if not real or len(real) < len([q for q in quotes if q]) / 2:
         return "НЕТ", "", ""  # таких слов в объявлении нет: модель их придумала
+    if number == 12 and not simple.WAR.search(ad):
+        return "НЕТ", "", ""  # полицейский или военный билет для приёма на работу - не военная служба
+    if number == 15 and not re.search(r"[a-zа-яё]{3}", re.sub(r"\[?\bпочта\b.*|\S*@\S*|gmail\S*|\w+\.(?:ru|com)", "", " ".join(real), flags=re.I), re.I):
+        return "НЕТ", "", ""  # почта есть, а какая компания известная, модель не показала
+    if number == 14 and SKILLED.search(ad) and not EASY.search(ad):
+        return "НЕТ", "", ""  # опытный мастер столько и получает
     if number in RICH:
         sums = [float(re.sub(r"\D", "", n)) for n in re.findall(r"\d[\d .,]*(?=\s*(?:[-–—]|€|\$|евро|eur|usd|доллар))|(?<=[€$])\s?\d[\d .,]*", ad, re.I) if re.sub(r"\D", "", n)]
         if sums and max(s for s in sums if s < 100000 or s == min(sums)) < RICH[number]:
