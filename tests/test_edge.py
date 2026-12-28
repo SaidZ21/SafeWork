@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="m")
 import bot  # noqa: E402
 import links  # noqa: E402
+import minor  # noqa: E402
 
 bad = []
 ASK = bot.ask_model
@@ -410,12 +411,21 @@ def photos():
         bot.open_link, bot._found.partial = opened, False
     for r in bot.rules.RULES:
         check(f"правило {r['id']} заполнено", (all(r[k] for k in ("country", "ru", "tj", "source", "checked", "days")), r["effect"] in ("yellow", "note"), bool(r["words"] or r.get("on")), ":" in r["ru"] + r["tj"]), (True, True, True, False))
+    for ad_text, want in (("Сварщик в Чехию, 230 крон в час", True), ("Кладовщик, 70 000 - 82 000", True), ("Маош 2500 евро дар як моҳ", True), ("Warehouse in Poland, salary 1500", True), ("Завод, ЗП 15 числа, аванс 500 000 вон", False),
+                          ("Официант в отель, жильё 300 евро, график 5/2", False), ("Каменщик в Стокгольм, фирма Workway, звоните +48 575 983 739, с 8:00 до 17:00", False), ("Жильё 300 евро. Оплата 14 евро в час", True)):
+        check(f"зарплата названа: {ad_text}", minor.pay_named(ad_text), want)
+    for ad_text, want in (("Помощница по дому, зарплата 131 €", True), ("Водитель, оплата 700 евро, маршрут Литва - Голландия", True), ("Водитель, 65 евро в день", False), ("Склад, 14 € нетто", False), ("Склад, зарплата 1800 евро", False), ("Охранник 2400 ₽", True), ("Охранник, 2400 ₽ за смену", False)):
+        check(f"за что сумма, неясно: {ad_text}", minor.unclear_period(ad_text), want)
+    bot.judge = lambda ad: "1 | Каменщик | Нормально | назван работодатель\nАГЕНТСТВО | нет | SE"
+    unpaid = "Каменщик, Стокгольм. Компания Workway Europe. Укладка клинкера, опыт обязателен, жильё от фирмы."
+    got = bot.check_ad(unpaid), bot.check_ad_tj(unpaid)
+    check("зарплаты нет: жёлтый с вопросом о ней", (got[0].startswith("🟡") and bot.ru.ASK_PAY in got[0], got[1].startswith("🟡") and "маош чанд аст" in got[1].lower()), (True, True))
     seasonal = "Сбор клубники в Великобритании, 12 фунтов в час. "
     for code, ad_text, want, color in (
-            ("KR", "Завод в Корее, 3 млн вон. Виза G-1 оформляется на месте", "KR-G1-PROMISE", "🟡"), ("KR", "Завод в Корее, 3 млн вон. Визы F4, G1", "KR-G1", "🟢"), ("KR", "Завод в Корее, G1 после 6 месяцев", None, "🟢"),
+            ("KR", "Завод в Корее, 3 млн вон. Виза G-1 оформляется на месте", "KR-G1-PROMISE", "🟡"), ("KR", "Завод в Корее, 3 млн вон. Визы F4, G1", "KR-G1", "🟢"), ("KR", "Завод в Корее, 3 млн вон, G1 после 6 месяцев", None, "🟢"),
             ("KR", "Завод в Корее, можно по K-ETA", "KR-KETA", "🟡"), ("KR", "Корея, набор по программе EPS, 2 млн вон", "KR-EPS", "🟡"),
-            ("PL", "Склад в Польше, можно по туристической визе", "PL-VISA", "🟡"), ("PL", "Склад в Польше, нужна польская виза", None, "🟢"), ("PL", "Польша, склад, оформим oświadczenie", "PL-OSWIADCZENIE", "🟡"),
-            ("PL", "Польша, mile widziane doświadczenie", None, "🟢"), ("PL", "Польша, склад. Комиссия за трудоустройство 10%", "PL-JOB-FEE", "🟡"), ("DE", "Склад в Германии. Комиссия за трудоустройство 500 евро", "DE-JOB-FEE", "🟡"),
+            ("PL", "Склад в Польше, можно по туристической визе", "PL-VISA", "🟡"), ("PL", "Склад в Польше, 28 злотых в час, нужна польская виза", None, "🟢"), ("PL", "Польша, склад, оформим oświadczenie", "PL-OSWIADCZENIE", "🟡"),
+            ("PL", "Польша, 28 zł в час, mile widziane doświadczenie", None, "🟢"), ("PL", "Польша, склад. Комиссия за трудоустройство 10%", "PL-JOB-FEE", "🟡"), ("DE", "Склад в Германии. Комиссия за трудоустройство 500 евро", "DE-JOB-FEE", "🟡"),
             ("PL", "Склад в Польше. За разрешение на работу 300 евро", "PL-PERMIT-FEE", "🟡"), ("AE", "Дубай, официант. Комиссия агентства 300 долларов", "AE-JOB-FEE", "🟡"),
             ("UK", seasonal + "Пишите @uk_farm_jobs", "UK-MESSENGER", "🟡"), ("UK", seasonal + "Заявка на сайте hopslaboursolutions.com", None, "🟢"), ("UK", "Повар в Лондоне, 14 фунтов в час, пишите @london_job", None, "🟢"),
             ("UK", seasonal + "В Telegram и WhatsApp вакансии не предлагаем", None, "🟢"), ("UK", seasonal + "В Telegram никого не набираем, пишите @uk_farm_jobs", "UK-MESSENGER", "🟡")):

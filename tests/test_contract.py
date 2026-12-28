@@ -295,7 +295,11 @@ def redis(commands, timeout=4):
     return out
 
 
+methods = []
+
+
 def telegram(method, **p):
+    methods.append(method)
     if method == "sendMessage":
         sent.append(p)
     return {"getMe": {"username": "SafeWorkTJ_bot"}, "getFile": {"file_path": "documents/1.pdf"}}.get(method, [])
@@ -328,9 +332,15 @@ AD = "Сварщик в Берген, Норвегия. Зарплата 2600 е
 _id = itertools.count(1)
 
 
+def agree(message, lang="ru", **more):
+    """Нажать «Отправить на проверку» под вопросом бота."""
+    return bot.press({"id": "1", "data": f"{bot.AGREE}:{lang}", "message": {"message_id": 900, "chat": message["chat"], "reply_to_message": message, **more}})
+
+
 def write(chat, text="", pdf=False, number=None, **doc):
     sent.clear()
     asked.clear()
+    methods.clear()
     message = {"message_id": number or next(_id), "chat": {"id": chat, "type": "private"}}
     if pdf or doc:
         message["document"] = {"file_id": "F", "file_size": 1000, "mime_type": "application/pdf", "file_name": "d.pdf", **doc}
@@ -339,6 +349,10 @@ def write(chat, text="", pdf=False, number=None, **doc):
         message["text"] = text
     bot._lang.setdefault(chat, "ru")
     bot.handle(message)
+    if sent and bot.asks_consent(sent[-1].get("reply_markup")):  # до согласия файл никуда не ушёл
+        check("до согласия файл не открыт", not asked and "getFile" not in methods and sent[-1]["reply_parameters"]["message_id"] == message["message_id"], (asked, methods))
+        sent.clear()
+        agree(message)
     return sent[-1]["text"] if sent else None
 
 
@@ -621,6 +635,26 @@ def whole():
     write(33, pdf=True)
     reading = [json.loads(t) for _, t in asked if "response_format" in t]
     check("договор читается внимательно", reading and reading[0]["reasoning"] == {"effort": "medium"} and reading[0]["max_tokens"] == bot.CAREFULLY["max_tokens"], reading and reading[0].get("reasoning"))
+    # согласие перед отправкой договора
+    for chat, lang, words in ((34, "ru", bot.ru), (35, "tj", tj)):
+        bot._lang[chat] = lang
+        sent_file = {"message_id": 7000 + chat, "chat": {"id": chat, "type": "private"}, "document": {"file_id": "F", "file_size": 1000, "mime_type": "application/pdf", "file_name": "d.pdf"}}
+        before = {k: v for k, v in base.items() if k.startswith(("sw:total", "sw:pdf"))}
+        calls = len(counted)
+        for box in (sent, asked, methods):
+            box.clear()
+        bot.handle(sent_file)
+        button = sent[-1]["reply_markup"]["inline_keyboard"][0][0]
+        check(f"{lang}: сначала вопрос", (sent[-1]["text"], button) == (words.PDF_CONSENT, {"text": words.PDF_AGREE, "callback_data": f"{bot.AGREE}:{lang}"}), sent)
+        check(f"{lang}: вопрос не проверка", (asked, "getFile" in methods, {k: v for k, v in base.items() if k.startswith(("sw:total", "sw:pdf"))}, len(counted)) == ([], False, before, calls))
+        agree(sent_file, lang)
+        check(f"{lang}: после кнопки проверка", len(asked) > 0 and "editMessageReplyMarkup" in methods and sent[-1]["text"].startswith((words.CONTRACT if lang == "tj" else contract.WORDS)["none"]), sent[-1]["text"])
+        asked.clear()
+        sent.clear()
+        agree(sent_file, lang)
+        check(f"{lang}: второе нажатие не платное", (asked, sent) == ([], []))
+        agree(sent_file, lang, reply_to_message=None)
+        check(f"{lang}: файла уже нет", (asked, sent[-1]["text"]) == ([], words.PDF_GONE))
     photos()
 
 

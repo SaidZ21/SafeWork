@@ -33,6 +33,37 @@ HOUR = re.compile(r"\s*(?:нетто|чистыми|брутто)?\s*(?:/|в|з�
 DAY = re.compile(r"\s*(?:/|в|за)?\s*(?:смен|день|сутк|м2|м²)", re.I)
 
 
+# любая сумма: здесь важно только, названа ли она вообще
+SUM = re.compile(r"(?:€|\$|₽|₩|£|¥)\s*\d|\d[\d .,]*(?:\s*[-–—]\s*\d[\d .,]*)?\s*(?:€|\$|₽|₩|£|¥|тыс|руб|р\b|р/|евро|euro|eur|usd|дол|dollar|pound|злот|зл\b|зл/|zł|zl|pln|kč|крон|czk|nok|sek|dkk"
+                 r"|вон|won|krw|млн|сум|сом|тенге|aed|дирхам|лев|лей|ron|gbp|фунт|chf|франк|шек|юан|йен|лир|рупи|qar|sar|риал|(?:/|в|за)\s*(?:час|день|смен|мес))"
+                 r"|(?:зарплат|\bзп\b|з/п|оплат|ставк|оклад|доход|маош|salary|wage|💰|💶|💲)\D{0,40}\d{2,}(?!\d|\s*(?:-?го\b|числ|раз|дн|лет|%))|\b\d{2,3}[., ]\d{3}\b", re.I)
+NOT_PAY = re.compile(r"аванс|бонус|преми|доплат|жиль|прожив|общежит|аренд|питани|страховк|депозит|залог|вычет", re.I)
+NUMBERS = re.compile(r"https?://\S+|\+\d[\d\s()-]{8,}\d|\b(?:8|0\d|49|48|38)[\d()-]{8,}\d\b|\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}")  # ссылки, телефоны и часы работы
+PERIOD = re.compile(r"\s*(?:€|евро|₽|руб\w*|нетто|брутто|чистыми|на\s+руки|\(|\s)*\s*(?:/|в|за)?\s*(?:час|ч\b|мес|день|сут|смен|недел|рейс|м2|м²|кв|км|hod|h\b)", re.I)
+PERIOD_NEAR = re.compile(r"в\s+(?:час|месяц|день|недел)|/\s*(?:час|мес)|час\w*|за\s+смен", re.I)
+# от и до: сумма велика для часа и мала для месяца
+BETWEEN = (("руб|₽|р\\b", 600, 25000), ("евро|€|eur", 35, 1000), ("злот|zł|zl|pln", 90, 3000), ("kč|крон|czk", 600, 15000))
+
+
+def pay_named(ad):
+    """Названа ли в объявлении хоть какая-то зарплата. Аванс, премия и цена жилья не считаются."""
+    text = NUMBERS.sub(" ", ad)
+    return any(not NOT_PAY.search(re.split(r"[.,;\n•]", text[max(0, m.start() - 60):m.start()])[-1]) for m in SUM.finditer(text))
+
+
+def unclear_period(ad):
+    """Сумма есть, но непонятно, за что она: для часа это много, для месяца мало, а в тексте не сказано."""
+    text, sums = NUMBERS.sub(" ", ad), []
+    for m in MONEY.finditer(text):
+        if NOT_PAY.search(text[max(0, m.start() - 40):m.end() + 25]):
+            continue
+        if PERIOD.match(text, m.end()) or PERIOD_NEAR.search(text[max(0, m.start() - 45):m.end() + 30]):
+            return False
+        low, high = next((a, b) for words, a, b in BETWEEN if re.search(words, m[2] or m[3], re.I))
+        sums.append(low < max(map(number, re.split("[-–—]", m[1] or m[4]))) < high)
+    return bool(sums) and all(sums)
+
+
 def number(text):
     text = re.sub(r"[ .,](?=\d{3}(?!\d))", "", text.strip(" .,")).replace(",", ".")
     try:
@@ -60,7 +91,7 @@ def only(ad, questions):
     """Все ли вопросы модели мелкие, а само объявление обычное."""
     if not questions or len(re.findall("[а-яё]", ad, re.I)) < 60 or language.tajik_share(ad) > .1:  # на других языках код видит меньше
         return False
-    if RISKY.search(ad) or simple.WAR.search(ad) or not usual_salary(ad):
+    if RISKY.search(ad) or simple.WAR.search(ad) or not usual_salary(ad) or unclear_period(ad):
         return False
     if any(code != "вычет" for code, _ in simple.signs(ad)) or simple.unclear_sum(ad):
         return False

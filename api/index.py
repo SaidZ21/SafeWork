@@ -77,7 +77,7 @@ class handler(BaseHTTPRequestHandler):
                 if message.get("chat", {}).get("type") == "private":
                     done = bot.handle(message) is not False
                 elif update.get("callback_query"):
-                    bot.press(update["callback_query"])
+                    done = bot.press(update["callback_query"]) is not False
                 stats.finish(number, done)
                 if not done and not album:
                     _seen.remove(number)

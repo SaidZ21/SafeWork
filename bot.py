@@ -556,7 +556,7 @@ def not_green(ad, agency, country, rule, who, unknown, found, one):
     """Почему 🟢 ставить нельзя, хотя модель сказала «Нормально», или None. Один порядок для русского и таджикского ответа."""
     return next((why for why, true in (
         ("опасное", found), ("правило", rules.stricter(rule) or contacts.stricter(who)), ("почта", free_mail(ad) and not contacts.agent_mail(ad)),
-        ("реестр", registry_problem(agency, country, ad)), ("агентство", unknown), ("часть", partial()), ("одна модель", one)) if true), None)
+        ("реестр", registry_problem(agency, country, ad)), ("зарплата", not minor.pay_named(ad)), ("агентство", unknown), ("часть", partial()), ("одна модель", one)) if true), None)
 
 
 def fit(ad, texts):
@@ -782,6 +782,8 @@ def check_ad(ad, site=None):
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
     elif why == "реестр":
         reasons = [PROBLEM[registry_problem(agency, country, ad)]]
+    elif why == "зарплата":
+        reasons = [ru.ASK_PAY]
     elif why == "часть":
         note, unfinished = PART_NOTE, True
     _found.country, _found.verdict = country, verdict
@@ -1086,6 +1088,7 @@ COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда 
 CONTRACT_MODELS = ("google/gemini-3.7-flash", "google/gemini-3.6-flash")
 FOR_CONTRACT = {"provider": PRIVATE, "reasoning": {"effort": "low"}}
 CAREFULLY = {"reasoning": {"effort": "medium"}, "max_tokens": 10000}  # само чтение договора: 27.12.2026 с «low» модель пропускала туманные условия
+AGREE = "pdf:yes"  # кнопка, которой человек разрешает отправить договор на проверку
 WORD_FILE = re.compile(r"\.(docx?|odt|rtf|pages)$", re.I)
 
 
@@ -1208,18 +1211,21 @@ def caption_warning(caption, tajik):
     return "".join(texts.IN_CAPTION.format(hide_personal(part).replace("«", "").replace("»", "")) + " " + texts.CAREFUL[code] + "\n\n" for code, part in found[:2])
 
 
-def reply_to_contract(pdf, caption, chat_id, message_id):
-    """Ответ на договор в PDF."""
+def reply_to_contract(pdf, caption, chat_id, message_id, agreed=False):
+    """Ответ на договор в PDF. Пока человек не согласился отправить файл во внешний сервис (agreed), бот его даже не скачивает."""
     tajik = speaks_tajik(caption, chat_id)
     errors, words, markup = (tj.PDF_ERRORS, tj.CONTRACT, MAIN_TJ) if tajik else (PDF_ERRORS, contract.WORDS, MAIN)
     if in_trouble(caption):  # помощь важнее договора и лимита
         return (talk_tj if tajik else talk)(caption, chat_id), markup
     if pdf == "word":
         return errors["word"], markup
-    if not allowed(chat_id):
+    if not agreed and not allowed(chat_id):
         return too_many(tajik), markup
     if pdf[1] > MAX_PDF:
         return errors["big"], markup
+    if not agreed and stats.can_spend(MOST_CONTRACT) is not False:
+        texts, lang = (tj, "tj") if tajik else (ru, "ru")
+        return texts.PDF_CONSENT, {"inline_keyboard": [[{"text": texts.PDF_AGREE, "callback_data": f"{AGREE}:{lang}"}]]}
     answer = check_contract(lambda: read_contract(download_file(pdf[0], MAX_PDF)), errors, words, tajik, chat_id, message_id)
     return answer and caption_warning(caption, tajik) + answer, markup  # пусто - то же сообщение пришло повторно
 
@@ -1312,8 +1318,8 @@ def check_ad_tj(ad, site=None):
         codes = ["МАОШ"] + codes  # сумма не названа: это первый вопрос работодателю
     unfinished = False
     alone = why in ("опасное", "правило", "агентство") or bool(d.caught and d.model != "Подозрительно")  # других вопросов нет
-    if why in ("почта", "реестр"):
-        codes = ["НОМ"] if why == "почта" else [registry_problem(agency, country, ad)]
+    if why in ("почта", "реестр", "зарплата"):
+        codes = {"почта": ["НОМ"], "зарплата": ["МАОШ"]}.get(why) or [registry_problem(agency, country, ad)]
     elif why in ("часть", "одна модель"):
         codes, unfinished = None, why == "часть"
     if verdict == "Проверить" and codes:  # здесь нужны вопросы работодателю, а не замечания
@@ -1781,7 +1787,7 @@ def buttons(tajik):
 
 
 def press(query):
-    """Нажатие кнопки под ответом."""
+    """Нажатие кнопки под ответом. False - ответ не дошёл из-за временного сбоя."""
     kind, value, lang = ((query.get("data") or "").split(":") + ["", ""])[:3]
     message = query.get("message") or {}
     chat = message.get("chat") or {}
@@ -1801,6 +1807,17 @@ def press(query):
             if data and data.get("id", "") != value:  # с тех пор прислали другой договор, чужое письмо не показываем
                 data = None
             send(chat_id=chat["id"], text=data and contract.letter(data) or (tj if lang == "tj" else ru).LETTER_GONE)
+        elif kind == "pdf":  # файл берём из сообщения, на которое отвечал бот: хранить его номер не нужно
+            file = message.get("reply_to_message") or {}
+            if message.get("message_id"):
+                try:
+                    telegram("editMessageReplyMarkup", chat_id=chat["id"], message_id=message["message_id"], reply_markup={"inline_keyboard": []})
+                except BotError as e:  # кнопка осталась, но второй раз договор всё равно не проверится
+                    print(f"кнопка: {e}", file=sys.stderr)
+            if not find_pdf(file) or not pdf_ready():
+                send(chat_id=chat["id"], text=(tj if lang == "tj" else ru).PDF_GONE)
+                return None
+            return handle({**file, "chat": chat}, agreed=True)
         elif kind == "pick":
             send(chat_id=chat["id"], text=tj.PICK_ASK if lang == "tj" else PICK_ASK, reply_markup=COUNTRIES_TJ if lang == "tj" else COUNTRIES)
         elif vote:
@@ -1818,6 +1835,11 @@ def in_album(message):
     return bool(message.get("media_group_id")) and find_pdf(message) is None
 
 
+def asks_consent(markup):
+    """Это вопрос, можно ли отправить договор на проверку."""
+    return any(b.get("callback_data", "").startswith(AGREE) for row in (markup or {}).get("inline_keyboard", []) for b in row)
+
+
 def deliver(message, parts, markup, waits=None, again=False):
     """Отправляет ответ по частям, кнопки только под последней. False - не дошло из-за временного сбоя, остаток сохранён до повтора."""
     chat_id = message["chat"]["id"]
@@ -1826,7 +1848,10 @@ def deliver(message, parts, markup, waits=None, again=False):
         try:
             while parts:
                 part, marks = parts[0]
-                send(chat_id=chat_id, text=part, entities=marks, link_preview_options={"is_disabled": True}, **({"reply_markup": markup} if len(parts) == 1 else {}))
+                last = {"reply_markup": markup} if len(parts) == 1 else {}
+                if last and asks_consent(markup):  # по этой связи кнопка потом найдёт файл
+                    last["reply_parameters"] = {"message_id": message.get("message_id"), "allow_sending_without_reply": True}
+                send(chat_id=chat_id, text=part, entities=marks, link_preview_options={"is_disabled": True}, **last)
                 parts = parts[1:]
             return True
         except BotError as e:
@@ -1839,8 +1864,9 @@ def deliver(message, parts, markup, waits=None, again=False):
     return False
 
 
-def handle(message):
-    """Отвечает на сообщение. False - ответ не дошёл из-за временного сбоя, и сообщение стоит обработать ещё раз."""
+def handle(message, agreed=False):
+    """Отвечает на сообщение. False - ответ не дошёл из-за временного сбоя, и сообщение стоит обработать ещё раз.
+    agreed - человек нажал кнопку и разрешил отправить свой PDF на проверку."""
     chat_id = message["chat"]["id"]
     text = simple.squeeze((message.get("text") or message.get("caption") or "").strip())
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
@@ -1868,7 +1894,7 @@ def handle(message):
                 return
             photos = [item["photo"] for item in album if item["photo"]]
             text = "\n".join(text if item["id"] == message.get("message_id", 0) else item["text"] for item in album if item["text"])
-        answer, markup = reply_to_contract(pdf, text, chat_id, message.get("message_id")) if pdf else reply_to_photos(photos, text, chat_id, message.get("message_id")) if photos else reply_to(text, chat_id, question) if text else \
+        answer, markup = reply_to_contract(pdf, text, chat_id, message.get("message_id"), agreed) if pdf else reply_to_photos(photos, text, chat_id, message.get("message_id")) if photos else reply_to(text, chat_id, question) if text else \
             ("Я читаю текст, ссылки и фото. Пришлите объявление одним из этих способов.\n\n" + tj.ONLY_TEXT, MAIN)
         if answer is None:
             return
@@ -1892,7 +1918,7 @@ def handle(message):
     if _found.verdict or _found.country or _found.ask:
         markup = buttons(markup == MAIN_TJ)
     answered = deliver(message, [[part, bold(part)] for part in pieces(answer)], markup)
-    if answered and not text.startswith("/stats"):
+    if answered and not text.startswith("/stats") and not asks_consent(markup):  # вопрос о файле ещё не проверка
         stats.count(chat_id, answer, linked=bool(links.find_link(text)), contract=_found.verdict == CONTRACT)
     return answered
 
