@@ -126,6 +126,17 @@ sent.clear()
 check("ответ на альбом не дошёл", bot.deliver({"chat": {"id": 1}, "message_id": 50, "media_group_id": "g"}, [["Ответ на альбом", []]], bot.MAIN), False)
 post(51)
 check("ответ на альбом пришёл со следующим сообщением", (sent[0], len(sent)), ("Ответ на альбом", 2))
+broken["telegram"] = 12
+bot.deliver({"chat": {"id": 1}, "message_id": 60, "media_group_id": "g"}, [["Личный ответ", []]], bot.MAIN)
+sent.clear()
+post(61, "/forget")
+check("на /forget старый ответ не приходит", (len(sent), "Личный ответ" in sent, [k for k in base if k.startswith("sw:out")]), (1, False, []))
+broken["telegram"] = 6
+before = base["sw:total"]["lost"]
+Request({**two[0], "update_id": 70, "message": {**pdf["message"], "message_id": 70}})
+Request({**two[0], "update_id": 70, "message": {**pdf["message"], "message_id": 70}})
+check("один ответ считается один раз", base["sw:total"]["lost"] - before, 1)
+sent[:] = ["Ответ на альбом"]
 post(52)
 check("и только один раз", sent.count("Ответ на альбом"), 1)
 broken["telegram"] = 3

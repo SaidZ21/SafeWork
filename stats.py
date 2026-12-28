@@ -151,22 +151,24 @@ def reserve(chat_id, message_id, what, per_person, per_day):
 OUT = 3600  # сколько секунд хранится готовый, но не доставленный ответ
 
 
-def put_out(chat_id, message_id, parts, markup, waits):
+def put_out(chat_id, message_id, parts, markup, waits, again=False):
     """Ответ готов, но Telegram его не принял. Отдадим позже, второй раз договор не проверяем. waits - Telegram сам это сообщение
-    не повторит (альбом), поэтому ответ уйдёт вместе со следующим сообщением человека."""
+    не повторит (альбом), поэтому ответ уйдёт вместе со следующим сообщением человека.
+    again - этот ответ уже посчитан."""
     if not database():
         return False
     key = "sw:out:" + fingerprint(chat_id)
     try:
         saved = json.dumps([parts, markup, waits], ensure_ascii=False)
-        run([["HSET", key, str(message_id), saved], ["EXPIRE", key, OUT], ["HINCRBY", "sw:total", "lost", 1], ["HINCRBY", "sw:day:" + day(), "lost", 1]], timeout=3)
+        run([["HSET", key, str(message_id), saved], ["EXPIRE", key, OUT]] +
+            ([] if again else [["HINCRBY", "sw:total", "lost", 1], ["HINCRBY", "sw:day:" + day(), "lost", 1]]), timeout=3)
         return True
     except Exception as e:
         print(f"неотправленное: {e.__class__.__name__}", file=sys.stderr)
         return False
 
 
-def take_out(chat_id, message_id):
+def take_out(chat_id, message_id, only_mine=False):
     """(ответ на это сообщение или None, [ответы на прежние альбомы]). Каждый - (номер сообщения, части, кнопки). Взятое из базы удаляется."""
     if not database():
         return None, []
@@ -177,7 +179,7 @@ def take_out(chat_id, message_id):
             parts, markup, waits = json.loads(saved)
             if number == str(message_id):
                 mine = (number, parts, markup)
-            elif waits:
+            elif waits and not only_mine:
                 older.append((number, parts, markup))
         taken = ([mine] if mine else []) + older
         if taken:  # второй сервер мог взять тот же ответ: отправит тот, кто успел удалить
@@ -464,7 +466,7 @@ def report(chat_id):
         return (f"{title}\nЛюдей: {count}\nСообщений: {n.get('all', 0)}\nПроверок объявлений: {checks}\n"
                 f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}\n"
                 f"Договоров: {n.get('contract', 0)}\n"
-                f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}" + (f"\nОтвет не дошёл с первого раза: {n['lost']}" if n.get("lost") else ""))
+                f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}" + (f"\nОтветов, которые Telegram не принял сразу: {n['lost']}" if n.get("lost") else ""))
     import bot
     names = bot.registry.AUTO
     marks = run([["MGET"] + [f"sw:reg:{c}:{end}" for c in names for end in ("day", "down")]], timeout=5)[0]

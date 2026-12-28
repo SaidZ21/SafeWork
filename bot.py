@@ -1755,7 +1755,7 @@ def in_album(message):
     return bool(message.get("media_group_id")) and find_pdf(message) is None
 
 
-def deliver(message, parts, markup, waits=None):
+def deliver(message, parts, markup, waits=None, again=False):
     """Отправляет ответ по частям, кнопки только под последней. False - не дошло из-за временного сбоя, остаток сохранён до повтора."""
     chat_id = message["chat"]["id"]
     # об альбоме Telegram уже сказали «принято» и повторять его не станет, поэтому ждём сами
@@ -1772,7 +1772,7 @@ def deliver(message, parts, markup, waits=None):
                 return True
             if wait:
                 time.sleep(wait)
-    stats.put_out(chat_id, message.get("message_id"), parts, markup, in_album(message))
+    stats.put_out(chat_id, message.get("message_id"), parts, markup, in_album(message), again)
     return False
 
 
@@ -1787,11 +1787,12 @@ def handle(message):
     _found.epoch = _epochs.get(chat_id, 0)
     if any(message.get(k) for k in ("document", "video", "audio", "voice", "video_note")) and not (find_pdf(message) and pdf_ready()):
         _found.partial = True  # главное могло быть в том, что бот не открывает
-    ready, older = stats.take_out(chat_id, message.get("message_id"))
+    # на /forget старые ответы не отправляем: их сейчас удалят
+    ready, older = stats.take_out(chat_id, message.get("message_id"), (message.get("text") or "").strip().lower().startswith("/forget"))
     for number, parts, buttons_then in older:
-        deliver({"chat": message["chat"], "message_id": number, "media_group_id": "late"}, parts, buttons_then, waits=(None,))
+        deliver({"chat": message["chat"], "message_id": number, "media_group_id": "late"}, parts, buttons_then, waits=(None,), again=True)
     if ready:
-        return deliver(message, *ready[1:])
+        return deliver(message, *ready[1:], again=True)
     try:
         if not text.startswith("/"):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget
