@@ -163,5 +163,10 @@ for chat, tajik in ((1, False), (2, True)):
     sent.clear()
     bot._checked.clear()
 
+for number in "45 08 № 123 456", "4508 № 123456", "45 08 123 456", "12-34-567-890":  # цифры пишут группами
+    if re.search(r"\d", bot.hide_personal(f"Паспорт: {number}")):
+        print(f"НЕТ  номер паспорта виден: {number}")
+        bad += 1
+
 print(f"Сбоев: {bad}")
 sys.exit(bool(bad))

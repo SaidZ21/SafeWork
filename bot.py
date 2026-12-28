@@ -1223,7 +1223,9 @@ def reply_to_contract(pdf, caption, chat_id, message_id, agreed=False):
         return too_many(tajik), markup
     if pdf[1] > MAX_PDF:
         return errors["big"], markup
-    if not agreed and stats.can_spend(MOST_CONTRACT) is not False:
+    if not agreed:  # отсюда два выхода, и оба без отправки файла
+        if stats.can_spend(MOST_CONTRACT) is False:
+            return errors["all"], markup
         texts, lang = (tj, "tj") if tajik else (ru, "ru")
         return texts.PDF_CONSENT, {"inline_keyboard": [[{"text": texts.PDF_AGREE, "callback_data": f"{AGREE}:{lang}"}]]}
     answer = check_contract(lambda: read_contract(download_file(pdf[0], MAX_PDF)), errors, words, tajik, chat_id, message_id)

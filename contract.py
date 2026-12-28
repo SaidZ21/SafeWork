@@ -210,8 +210,16 @@ def parse(answer, hide=lambda text: text):
     return data
 
 
-PENALTY = re.compile(r"(?:штраф|неусто[йе]к)\w*|(?:работник|вы)\s+(?:должен|должны|обязан\w*|плат\w+|выплач\w+|возмеща\w+)[^.;]{0,40}\d", re.I)
-NO_PENALTY = re.compile(r"\bбез\s+(?:\w+\s+)?(?:штраф|неусто)|(?:штраф|неусто)\w*\s+(?:нет\b|не\s)|\bне\s+(?:плат|взима|предусм)|работодатель\s+(?:плат|выплач|возмеща)", re.I)
+PENALTY = re.compile(r"(?:штраф|неусто[йе]к)\w*|(?:работник|вы)\s+(?:(?:должен|должны|обязан\w*)\s+(?:\w+\s+){0,2}(?:плат|заплат|уплат|оплат|выплат|возмест|возмещ|компенсир|верн|возвра|перечисл|перевести|внести|отдать)\w*|плат\w+|уплач\w+|выплач\w+|возмеща\w+)[^.;]{0,40}\d", re.I)
+NO_PENALTY = re.compile(r"\bбез\s+(?:\w+\s+)?(?:штраф|неусто)|(?:штраф|неусто)\w*\s+(?:нет\b|не\s)|\bне\s+(?:плат|взима|предусм)|(?:плат[ия]т|выплачива\w+|уплачива\w+|возмеща\w+)\s+(?:работодател|компани|фирм)|(?:работодатель|компания|фирма)\s+(?:плат|выплач|уплач|возмеща)", re.I)
+
+
+# у каждой части свой плательщик: «работодатель выплачивает остаток, работник платит штраф»
+PARTS = re.compile(r"[.;]\s+|,\s*(?:(?:а|но|и)\s+)?(?=(?:работник|работодател|сотрудник|компани|штраф|неусто|вы\b))", re.I)
+
+
+def penalty(text):
+    return any(PENALTY.search(part) and not NO_PENALTY.search(part) for part in PARTS.split(text))
 
 
 def unmarked(data):
@@ -222,7 +230,7 @@ def unmarked(data):
             continue
         text = fact["text"]
         for code, true in (("ПЛАТА", simple.job_fee(text)), ("ПАСПОРТ", simple.keeps_passport(text)),
-                           ("ШТРАФ", name == "УВОЛЬНЕНИЕ" and PENALTY.search(text) and not NO_PENALTY.search(text))):
+                           ("ШТРАФ", name == "УВОЛЬНЕНИЕ" and penalty(text))):
             if true and code not in known:
                 known.add(code)
                 out.append({"code": code, "page": fact["page"], "quote": text, "told": True})

@@ -15,6 +15,7 @@ PAPERS = r"(?:виз[аыуе]\w*|оформлени\w*|документ\w*|ҳу
 # (о чём, что искать). Что про это сказать человеку, написано в bot.CAREFUL и texts_tj.CAREFUL
 SIGNS = [
     ("деньги", "|".join((
+        r"\b(?:оплатите|заплатите)\s+(?:за\s+)?(?:ваканси|оформлени|трудоустройств|наши\s+услуг)\w*",
         rf"\bвзнос(?:а|у|ом)?\b[^.,;\n]{{0,15}}{MONEY}", r"предоплат\w*", r"пешпардохт\w*", r"(?:рег\w*\.?|вступительн\w+)\s+взнос\w*", r"кредитовани\w+\s+оформлени\w+", r"оформлени\w+\s+(?:\w+\s+){0,2}в\s+кредит",
         r"(?:трудоустройств\w+|оформлени\w+)\s+платн\w+|\bплатн\w+\s+(?:трудоустройств|оформлени)\w+",
         rf"(?:стоимость|цена|оплат\w+|плат[аы]|взнос|залог|депозит|доплат\w*)\s+(?:за\s+)?(?:(?!коммунальн)\w+\s+){{0,2}}(?:{PAPERS}|услуг[иу]?\b(?!\s*(?:жкх|связи)))[^.\n]{{0,25}}{MONEY}",
@@ -162,12 +163,17 @@ NOT_NO = r"(?:(?!\b(?:не|копи\w*|скан\w*|фото\w*)\b)[^.,;!?\n])"
 TAKES = r"\b(?:забира(?:ем|ют|ет|ется|ются)|забер(?:[её]м|ут|[её]т)|изыма\w+|удержива\w+|храним|собира(?:ем|ют|ет))\b(?!\s+(?:вас|тебя|людей|работник|сотрудник|кандидат|из\s+аэропорт|с\s+вокзал))"
 KEEP_ID = re.compile(rf"\b(?:загран)?паспорт\w*{NOT_NO}{{0,30}}{TAKES}|\bоригинал\w*\s+(?:загран)?паспорт\w*{NOT_NO}{{0,30}}(?:{GIVE}|хран\w+|забира\w+)|(?:{GIVE}|забира\w+|хран\w+){NOT_NO}{{0,30}}\bоригинал\w*\s+(?:загран)?паспорт\w*"
                      rf"|\b(?:загран)?паспорт\w*{NOT_NO}{{0,30}}{GIVE}{NOT_NO}{{0,25}}(?:{KEEPER})|{GIVE}{NOT_NO}{{0,30}}\b(?:загран)?паспорт\w*{NOT_NO}{{0,25}}(?:{KEEPER})|{TAKES}{NOT_NO}{{0,20}}\b(?:загран)?паспорт\w*", re.I)
+# «паспорт вернём после сезона»: значит, до конца работы он не у человека. Для визы или регистрации его берут ненадолго
+_BACK = r"\b(?:верн[её]м|верн[её]тся|вернут|возвраща(?:ем|ют|ет|ется)|отдадим|отдадут|отда[её]м)\b"
+_LATER = r"\b(?:после|в\s+конце|по\s+(?:окончани|завершени)\w+|через(?!\s+(?:\w+\s+){0,2}(?:минут|час|дн|день|сут))|перед\s+(?:отъезд|выезд)\w*|когда)\b(?![^.\n]{0,30}(?:оформл|виз|регистрац|заселен|провер|подач))"
+_IDS = r"\b(?:(?:загран)?паспорт\w*|документы)"
+LATE_ID = re.compile(rf"{_BACK}\s+(?:\w+\s+)?{_IDS}{NOT_NO}{{0,10}}{_LATER}|{_IDS}{NOT_NO}{{0,25}}{_BACK}{NOT_NO}{{0,20}}{_LATER}|{_LATER}{NOT_NO}{{0,30}}(?:{_BACK}{NOT_NO}{{0,15}}{_IDS}|{_IDS}{NOT_NO}{{0,15}}{_BACK})|{_IDS}{NOT_NO}{{0,10}}\bвыда(?:[её]м|дим|дут)\b{NOT_NO}{{0,10}}{_LATER}\s+(?:сезон|контракт|отработ|окончани)\w*", re.I)
 VISA_DESK = re.compile(r"посольств|консульств|визов\w+\s+центр|для\s+(?:оформлени|получени|подач|регистраци)|на\s+визу|копи[яюи]|скан|фото", re.I)
 
 
 def keeps_passport(text):
     """Фраза, где паспорт просят отдать менеджеру или на хранение, или None. Паспорт для визы отдают в посольство, это обычное дело."""
-    for m in KEEP_ID.finditer(text):
+    for m in (*KEEP_ID.finditer(text), *LATE_ID.finditer(text)):
         part = clause(text, m.start(), m.end())
         if not NO_NEED.search(text[max(0, m.start() - 30):m.start()]) and not VISA_DESK.search(part) and not own_passport(part):
             return part
@@ -537,6 +543,14 @@ BROKEN = re.compile(r"(?<=[^\W\d_])[ \t]*\n\s*(?=[a-zа-яёғӣқӯҳҷ])|(?i:(
 NOTHING = re.compile(r"[-–—:]\s*0\s?(?:€|евро|\$|руб|₽|zł|злот)|\+\s*service\s+charge|переводят\s+(?:вам|новичк|работник|сотрудник|водител)|\bбез\s+[^.\n]{0,40}предоплат|\b(?:компенсируем|возмещаем)\b", re.I)  # с человека ничего не берут
 
 
+PAY_US = re.compile(r"\b(?:оплат|заплат|внес|внос|перевед|перечисл|отправь|скинь)\w*те\b[^.\n]{0,30}\bза\s+(?:\w+\s+)?(?:ваканс|мест|оформл|виз|услуг|документ|приглаш|трудоустр|регистрац|анкет|работу)|\b(?:оплатите|заплатите)\s+(?:за\s+)?(?:ваканс|оформл|наши\s+услуг|трудоустр)", re.I)
+
+
+def nothing(part):
+    """С человека ничего не берут. «Оплатите 200 евро за вакансию, дорогу компенсируем» сюда не подходит."""
+    return NOTHING.search(part) and not PAY_US.search(part)
+
+
 NOT_FEE = re.compile(r"комисси\w*\s+(?:от|с)\s+продаж|\d\s*(?:€|евро|zł|злот\w*)\s+(?:за\s+)?(?:дом|квартир\w*|комнат\w*|жиль[её])\s+с\s+человека", re.I)  # процент продавцу и цена жилья
 
 
@@ -549,7 +563,7 @@ def line_signs(text):
     for code, words in SIGNS:
         for m in words.finditer(text):
             part = clause(text, m.start(), m.end())
-            if code == "деньги" and NOTHING.search(part):
+            if code == "деньги" and nothing(part):
                 continue
             if NOT_BEFORE.search(text[max(0, m.start() - 30):m.start()]) or NOT_AFTER.search(text[m.end():m.end() + 30]) or \
                     (code == "деньги" and THEY_PAY.search(part)) or (code == "вычет" and TAX.search(part)) or (code == "паспорт" and own_passport(part)):
@@ -557,7 +571,7 @@ def line_signs(text):
             found.append((code, part))
             break
         else:
-            more = next((x for x in (asks_money(text), job_fee(text)) if x and not NOTHING.search(x)), None) if code == "деньги" else keeps_passport(text) if code == "паспорт" else None
+            more = next((x for x in (asks_money(text), job_fee(text)) if x and not nothing(x)), None) if code == "деньги" else keeps_passport(text) if code == "паспорт" else None
             if more:
                 found.append((code, more))
     known = {code for code, _ in found}

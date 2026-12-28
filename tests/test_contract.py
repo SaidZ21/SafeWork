@@ -670,10 +670,31 @@ def agreeing():
         check(f"сравнение {name}: {ad} и {fact}", bool(contract.agree(name, ad, fact)) == bool(want), "")
 
 
+def penalties():
+    """Штраф работника виден, даже если рядом платит работодатель. Срок предупреждения и отсутствие штрафа - не штраф."""
+    for text, want in (("Работодатель выплачивает остаток, работник платит штраф 500 евро", True), ("Работник обязан выплатить 1000 евро при уходе", True), ("При увольнении работник должен перечислить 500 евро работодателю", True), ("Работодатель выплачивает остаток, штраф за задержку платит работодатель", False),
+                       ("Работник платит штраф 500 евро. Компенсация за отпуск не предусмотрена", True), ("Работник обязан предупредить за 14 дней", False),
+                       ("Штраф не предусмотрен", False), ("Без штрафа, работник предупреждает за 2 недели", False), ("Неустойка, предусмотренная законом, не взимается", False)):
+        check(f"штраф за уход: {text}", contract.penalty(text) is want, contract.penalty(text))
+
+
+def no_consent():
+    """Без согласия файл не скачивается, даже если деньги на проверку появились между двумя проверками лимита."""
+    was = bot.stats.can_spend, bot.download_file, bot.allowed
+    answers, loaded = iter([False, True, True]), []
+    bot.stats.can_spend, bot.allowed = lambda *a: next(answers), lambda chat: True
+    bot.download_file = lambda *a, **k: loaded.append(a) or b""
+    try:
+        text = bot.reply_to_contract(("id", 1000), "", 1, 1)[0]
+    finally:
+        bot.stats.can_spend, bot.download_file, bot.allowed = was
+    check("файл без согласия не тронут", loaded == [] and text == bot.PDF_ERRORS["all"], (loaded, text))
+
+
 def main():
     log, sys.stderr = sys.stderr, open(os.devnull, "w", encoding="utf-8")
     try:
-        for part in (parsing, places, comparing, agreeing, pages, whole):
+        for part in (parsing, places, comparing, agreeing, pages, whole, penalties, no_consent):
             part()
     finally:
         sys.stderr = log
