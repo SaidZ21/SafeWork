@@ -529,6 +529,11 @@ def looks_like_phone(m):
     return not (all(len(p) == 3 for p in parts[1:]) and (parts[-1] == "000" or all(p[-1] == "0" for p in parts)))  # «100 500 000» и «160 170 180» - не номер
 
 
+HOME = re.compile(r"((?:адрес\s+(?:проживания|регистрации|прописки|работника|места\s+жительства)(?:\s+(?:и|или)\s+\w+)?(?:\s+работника)?|(?:проживающ|зарегистрирован)\w*\s+по\s+адресу|место\s+жительства|суроғаи\s+(?:зист|истиқомат)|ҷои\s+истиқомат)"
+                  r"(?:\s*[:–—-]|(?=\s+(?:г|гор|город|ул|улица|село|посёлок|район|область|ш|шаҳри|кӯчаи|ноҳияи)\b)))(?!\s*\[)(?![^\n.;]*(?:евро|руб|доллар|сомон|зарплат|маош|[€$₽]))"
+                  r"\s*(?=[^\n]*\d)(?:[^\n.;]|(?<=\bг)\.|(?<=\bул)\.|(?<=\bд)\.|(?<=\bкв)\.|(?<=\bстр)\.|(?<=\bобл)\.){3,120}", re.I)
+
+
 def hide_personal(text):
     """Убирает телефоны, даты рождения, номера документов, имя с отчеством и имя ящика. Домен почты остаётся: hotmail - важный признак."""
     text = re.sub(r"(?<![\w.+-])[\w.+-]{1,64}@([\w-]+\.[\w.-]+)", r"[почта на \1]", text)
@@ -541,6 +546,7 @@ def hide_personal(text):
                   r"(?!\d|\s*(?:сум|сом|руб|₽|\$|€))", r"\1[номер]", text, flags=re.I)
     text = LONE_ID.sub("[номер документа]", PASSPORT.sub(r"\1[номер]", text))
     text = NAME.sub("[имя]", text)
+    text = HOME.sub(r"\1 [адрес]", text)
     text = BORN.sub(lambda m: m.group().replace(m.group("day") or m.group("day2"), "[дата рождения]"), text)
     # номер с «+» или 9 и больше цифр без пробелов вокруг тире: вилка «30 000 - 50 000» не телефон
     text = re.sub(r"\+\s?\d(?:[\s().-]*\d){8,14}(?!\d)", "[телефон]", text)
@@ -1118,14 +1124,18 @@ CUT = 3500  # сообщение длиннее 4096 знаков Telegram ре�
 _cuts = {}  # chat_id -> когда прислали первую часть длинного договора. Нужно, когда база не отвечает
 
 
+PERSONAL = re.compile(r"\bадрес\w*\s+(?:проживан|регистрац|прописк|места\s+жит|работник)|\bпроживающ\w+\s+по|\bзарегистрирован\w*\s+по|\bместо\s+жительства|\b(?:паспорт\w*\s+(?:данн|выдан|серия)|дата\s+рождения|подпись\s+работник|реквизиты)|"
+                      r"\bсуроғаи\s+(?:зист|истиқомат)|\bҷои\s+истиқомат", re.I)  # так пишут о самом человеке, в вакансиях этого не бывает
+
+
 def continued(text, chat_id):
     """Продолжение длинного договора. В середине договора его примет может и не быть, но имена и суммы там те же."""
     if time.time() - _cuts.get(chat_id, 0) < 30:  # части одного сообщения приходят друг за другом, последняя бывает короткой
         return True
-    if len(text) < 300:
+    if len(text) < 300 and not PERSONAL.search(text):
         return False
     if stats.database() and known(chat_id) is None:  # память недоступна: похожее на договор лучше не отправлять, чем отправить
-        return simple.contract_signs(text) > 0 or simple.PART_OF_CONTRACT.search(text) is not None or not PAY.search(text)
+        return PERSONAL.search(text) is not None or simple.contract_signs(text) > 0 or simple.PART_OF_CONTRACT.search(text) is not None or not PAY.search(text)
     before = [t["content"] for t in recall(chat_id) if t["role"] == "user"]
     return bool(before) and before[-1] == TEXT_CUT
 
@@ -2190,11 +2200,11 @@ def in_album(message):
     return bool(message.get("media_group_id")) and find_pdf(message) is None
 
 
-def deliver(message, parts, markup):
+def deliver(message, parts, markup, waits=None):
     """Отправляет ответ по частям, кнопки только под последней. False - не дошло из-за временного сбоя, остаток сохранён до повтора."""
     chat_id = message["chat"]["id"]
     # об альбоме Telegram уже сказали «принято» и повторять его не станет, поэтому ждём сами
-    for wait in (20, 40, 60, None) if in_album(message) else (None,):
+    for wait in waits or ((20, 40, 60, None) if in_album(message) else (None,)):
         try:
             while parts:
                 part, marks = parts[0]
@@ -2207,7 +2217,7 @@ def deliver(message, parts, markup):
                 return True
             if wait:
                 time.sleep(wait)
-    stats.put_out(chat_id, message.get("message_id"), parts, markup)
+    stats.put_out(chat_id, message.get("message_id"), parts, markup, in_album(message))
     return False
 
 
@@ -2222,9 +2232,11 @@ def handle(message):
     _found.epoch = _epochs.get(chat_id, 0)
     if any(message.get(k) for k in ("document", "video", "audio", "voice", "video_note")) and not (find_pdf(message) and pdf_ready()):
         _found.partial = True  # главное могло быть в том, что бот не открывает
-    ready = stats.take_out(chat_id, message.get("message_id"))
+    ready, older = stats.take_out(chat_id, message.get("message_id"))
+    for number, parts, buttons_then in older:
+        deliver({"chat": message["chat"], "message_id": number, "media_group_id": "late"}, parts, buttons_then, waits=(None,))
     if ready:
-        return deliver(message, *ready)
+        return deliver(message, *ready[1:])
     try:
         if not text.startswith("/"):
             known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget

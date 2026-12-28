@@ -46,6 +46,16 @@ def run(commands, timeout=4):
         elif c[0] == "INCR":
             base[c[1]] = int(base.get(c[1], 0)) + 1
             out.append(base[c[1]])
+        elif c[0] in ("HSET", "HINCRBY"):
+            row = base.setdefault(c[1], {})
+            row[c[2]] = c[3] if c[0] == "HSET" else row.get(c[2], 0) + c[3]
+            out.append(1)
+        elif c[0] == "HGETALL":
+            out.append([str(x) for pair in base.get(c[1], {}).items() for x in pair])
+        elif c[0] == "HDEL":
+            out.append(int(base.get(c[1], {}).pop(c[2], None) is not None))
+            if not base.get(c[1]):
+                base.pop(c[1], None)
         else:
             out.append(base.get(c[1]) if c[0] == "GET" else [base.get(k) for k in c[1:]] if c[0] == "MGET" else [base.pop(k, None) for k in c[1:]] and 1 if c[0] == "DEL" else 0)
     return out
@@ -105,6 +115,19 @@ pdf = {"update_id": 30, "message": {"message_id": 30, "chat": {"id": 1, "type": 
 broken["telegram"] = 3
 codes = Request(pdf).codes + Request(pdf).codes
 check("готовый ответ на договор не теряется и не оплачивается дважды", (codes, len(paid), len(sent) > 1, any("sw:out" in k for k in base)), ([503, 200], 1, True, False))
+broken["telegram"] = 6
+sent.clear(), paid.clear()
+two = [{**pdf, "update_id": n, "message": {**pdf["message"], "message_id": n}} for n in (40, 41)]
+codes = [Request(u).codes for u in two + two]
+check("два ответа одному человеку не дошли, оба отданы на повторе", (codes, len(paid), any("sw:out" in k for k in base)), ([[503], [503], [200], [200]], 2, False))
+check("недошедшие ответы посчитаны", base["sw:total"]["lost"], 3)
+broken["telegram"] = 12  # альбом не дошёл ни сразу, ни через две минуты ожидания, а сам Telegram его не повторит
+sent.clear()
+check("ответ на альбом не дошёл", bot.deliver({"chat": {"id": 1}, "message_id": 50, "media_group_id": "g"}, [["Ответ на альбом", []]], bot.MAIN), False)
+post(51)
+check("ответ на альбом пришёл со следующим сообщением", (sent[0], len(sent)), ("Ответ на альбом", 2))
+post(52)
+check("и только один раз", sent.count("Ответ на альбом"), 1)
 broken["telegram"] = 3
 Request({**pdf, "update_id": 31, "message": {**pdf["message"], "message_id": 31}})
 post(32, "/forget")
@@ -130,9 +153,7 @@ for same in (True, False):  # вторая часть пришла на тот �
 for tail in ("Адрес проживания: Садовая 18", "Адрес проживания: Садовая 18. " + "Комната предоставляется на весь срок работы. " * 7):
     fresh()
     broken["db"] = True
-    if len(tail) < 300:
-        post(10, long)
-    post(11, tail)
+    post(11, tail)  # этот сервер начала договора не видел
     check(f"короткий хвост договора не уходит модели: {len(tail)} знаков", asked, [])
 fresh()
 broken["db"] = True

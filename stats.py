@@ -148,31 +148,46 @@ def reserve(chat_id, message_id, what, per_person, per_day):
         return "down"
 
 
-def put_out(chat_id, message_id, parts, markup):
-    """Ответ готов, но Telegram его не принял. Храним 10 минут и отдадим, когда сообщение придёт повторно: второй раз договор не проверяем."""
+OUT = 3600  # сколько секунд хранится готовый, но не доставленный ответ
+
+
+def put_out(chat_id, message_id, parts, markup, waits):
+    """Ответ готов, но Telegram его не принял. Отдадим позже, второй раз договор не проверяем. waits - Telegram сам это сообщение
+    не повторит (альбом), поэтому ответ уйдёт вместе со следующим сообщением человека."""
     if not database():
         return False
+    key = "sw:out:" + fingerprint(chat_id)
     try:
-        return run([["SET", "sw:out:" + fingerprint(chat_id), json.dumps([message_id, parts, markup], ensure_ascii=False), "EX", 600]], timeout=3)[0] == "OK"
+        saved = json.dumps([parts, markup, waits], ensure_ascii=False)
+        run([["HSET", key, str(message_id), saved], ["EXPIRE", key, OUT], ["HINCRBY", "sw:total", "lost", 1], ["HINCRBY", "sw:day:" + day(), "lost", 1]], timeout=3)
+        return True
     except Exception as e:
         print(f"неотправленное: {e.__class__.__name__}", file=sys.stderr)
         return False
 
 
 def take_out(chat_id, message_id):
-    """[части ответа, кнопки], если ответ на это сообщение уже готов, или None."""
+    """(ответ на это сообщение или None, [ответы на прежние альбомы]). Каждый - (номер сообщения, части, кнопки). Взятое из базы удаляется."""
     if not database():
-        return None
-    key = "sw:out:" + fingerprint(chat_id)
+        return None, []
+    key, mine, older = "sw:out:" + fingerprint(chat_id), None, []
     try:
-        saved = json.loads(run([["GET", key]], timeout=3)[0] or "[0]")
-        if saved[0] != message_id or not message_id:
-            return None
-        run([["DEL", key]], timeout=3)
-        return saved[1:]
+        rows = run([["HGETALL", key]], timeout=3)[0] or []
+        for number, saved in zip(rows[::2], rows[1::2]):
+            parts, markup, waits = json.loads(saved)
+            if number == str(message_id):
+                mine = (number, parts, markup)
+            elif waits:
+                older.append((number, parts, markup))
+        taken = ([mine] if mine else []) + older
+        if taken:  # второй сервер мог взять тот же ответ: отправит тот, кто успел удалить
+            gone = run([["HDEL", key, number] for number, _, _ in taken], timeout=3)
+            left = {number for (number, _, _), ok in zip(taken, gone) if ok}
+            mine, older = mine if mine and mine[0] in left else None, [x for x in older if x[0] in left]
+        return mine, older
     except Exception as e:
         print(f"неотправленное: {e.__class__.__name__}", file=sys.stderr)
-        return None
+        return None, []
 
 
 def checks_today(chat_id):
@@ -449,7 +464,7 @@ def report(chat_id):
         return (f"{title}\nЛюдей: {count}\nСообщений: {n.get('all', 0)}\nПроверок объявлений: {checks}\n"
                 f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}\n"
                 f"Договоров: {n.get('contract', 0)}\n"
-                f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}")
+                f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}" + (f"\nОтвет не дошёл с первого раза: {n['lost']}" if n.get("lost") else ""))
     import bot
     names = bot.registry.AUTO
     marks = run([["MGET"] + [f"sw:reg:{c}:{end}" for c in names for end in ("day", "down")]], timeout=5)[0]
