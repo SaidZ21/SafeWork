@@ -84,6 +84,9 @@ WITH_ME = re.compile(r"\bу\s+(?:вас|тебя|себя|работник\w*|с
 TAKEN = re.compile(r"\b(?:забира(?!ете|йте|й\b)|забер(?!ите|[её]те)|изыма|изъя|сда[её]|сдать|отда|переда|собира|удержив)\w*|\b(?:take|collect|hand\s+over)", re.I)
 
 
+ASK_FIRST = re.compile(r"\bуточн(?:яйте|ите|яй|ить|ять)\b[^.,;:!?\n—–]{0,60}\b(?:перечень|список|требовани|актуальност)", re.I)  # «уточняйте перечень документов у работодателя» - это совет
+
+
 def own_passport(part):
     return WITH_ME.search(part) is not None and not TAKEN.search(part)
 
@@ -253,7 +256,7 @@ MORE = [
         r"\b(?:гаранти(?:я|ю|руем|рованн\w+)|100\s*%)\s+(?:\w+\s+){0,2}(?:получени\w+\s+)?виз[аыу]\b", r"\bвиз[аыу]\s+(?:\w+\s+){0,2}(?:100\s*%|гарантир\w+)", r"\bраводид\w*\s+(?:бо\s+)?кафолат\w*",
         r"\b(?:guaranteed|100\s*%)\s+(?:work\s+)?visa|\bvisa\s+(?:is\s+)?(?:100\s*%\s+)?guaranteed"))),
     ("биометрия", r"\bпо\s+(?:биометри\w+|безвиз\w*)(?!\s+(?:не\s|нельзя))"),
-    ("нелегально", r"\b(?:принима|берут|берем|бер[её]м|возьм)\w*\s+(?:\w+\s+){0,2}нелегал\w*|\bвиз[аы][\s:–—-]{1,4}не\s*(?:обязательн|важн)\w*"),
+    ("нелегально", r"\b(?:принима|берут|берем|бер[её]м|возьм)\w*\s+(?:\w+\s+){0,2}нелегал\w*|\bвиз[аы][\s:–—-]{1,4}не\s*(?:обязательн|важн)\w*|\bвиз[аы]\s+(?:\w+\s+)?не\s+име[ею]т\s+значени\w*|\bвиз\w*\s+любого\s+(?:класса|типа|вида)|\bлюбы(?:х|е)\s+виз\w*"),
 ]
 MORE = [(code, re.compile(words, re.I)) for code, words in MORE]
 # в той же фразе сказано, что так нельзя или что это не про человека
@@ -347,7 +350,8 @@ def more_signs(text):
     for code, words in MORE:
         for m in words.finditer(text):
             part = clause(text, m.start(), m.end())
-            if NOTHING.search(part) or NOT_BEFORE.search(text[max(0, m.start() - 30):m.start()]) or NOT_AFTER.search(text[m.end():m.end() + 30]) or FORBID.search(part) or \
+            before = re.sub(r"бесплатн\w+", "", text[max(0, m.start() - 30):m.start()], flags=re.I) if code == "биометрия" else text[max(0, m.start() - 30):m.start()]
+            if NOTHING.search(part) or NOT_BEFORE.search(before) or NOT_AFTER.search(text[m.end():m.end() + 30]) or FORBID.search(part) or \
                     (code == "деньги" and THEY_PAY.search(part)) or (code == "паспорт" and (VISA_DESK.search(part) or own_passport(part))):
                 continue
             found.append((code, part))
@@ -358,7 +362,7 @@ def more_signs(text):
 # Обман называют тысячей разных слов, поэтому здесь наоборот: сумма должна быть понятной. Зарплата, жильё, еда, дорога, премия - понятно.
 # Если в объявлении уже есть такая сумма, а рядом есть другая и не сказано, что это, про неё надо спросить.
 A_SUM = re.compile(ANY_SUM, re.I)
-CLEAR = re.compile(r"^\W*отдельн\w+\s*[-–—]|\bв\s+странах\b|\bвыплат|единовременн|подъ[её]мн|за\s+кажд|продукт|ужин|завтрак|посольств|консульск|консульств|сафорат|embassy|мукофот|зарплат|\bзп\b|з/п|оклад|ставк|оплата\b(?!\s+(?:нам|за\s+(?:виз|услуг|документ|оформ)))|плат(?:им|ят|ит)\b|заработ|доход|зароб|получа[ей]|на\s+руки|нетто|брутто|netto|brutto|аванс|бонус|преми|доплат|надбав|сверхур|переработ|дополнительно|выше\b"
+CLEAR = re.compile(r"^\W*отдельн\w+\s*[-–—]|\bв\s+странах\b|\bвыплат|единовременн|подъ[её]мн|\bопцион|за\s+кажд|продукт|ужин|завтрак|посольств|консульск|консульств|сафорат|embassy|мукофот|зарплат|\bзп\b|з/п|оклад|ставк|оплата\b(?!\s+(?:нам|за\s+(?:виз|услуг|документ|оформ)))|плат(?:им|ят|ит)\b|заработ|доход|зароб|получа[ей]|на\s+руки|нетто|брутто|netto|brutto|аванс|бонус|преми|доплат|надбав|сверхур|переработ|дополнительно|выше\b"
                    r"|жиль|жит[ьл]|проживан|квартир|комнат|общежит|аренд|питани|обед|\bеда\b|\bеду\b|столов|проезд|довоз|транспорт|автобус|развоз|бензин|страхов|налог|вычет|вычит|коммунал|спецодежд|медицинск|санэпид|санитарн|книжк"
                    r"|маош|музд|моҳ|соат|рӯз|\bхона|х[ӯу]рок|salary|wage|\bpay\b(?!\s+(?:us|for|in\s+adv))|per\s+(?:hour|month|day|week)|bonus|accommod|housing|\brooms?\b|\brent\b|\bfood\b|\bnet\b|gross"
                    r"|\bв\s+(?:час|день|месяц|неделю|смену|сутки|год)\b|\bсут(?:ки|очн)|/\s*(?:сут|mėn|mies|m-c|м2|м²|кв|шт|час|ч\b|мес|м\b|день|смен|нед|h)|за\s+(?:час|смену|день|месяц|вахту|штук|паллет|метр|м2|кв|ящик|рейс|км)|\bчас\w*|годин|міс\b|місяц|\bот\s+\d|\bдо\s+\d"
@@ -385,7 +389,7 @@ FROM_TO = re.compile(rf"(?:{ANY_SUM}|(?<!\d)\d[\d .]{{0,8}})\s*[-–—]\s*{ANY_
 def salary_line(text, start, part):
     """Сумма отдельной строкой: «Водитель / 330 000 ₽ / График 5/2». Так пишут зарплату, если строкой выше должность, сама зарплата или заголовок объявления."""
     before = text[:start].rstrip().rsplit("\n", 1)[-1]
-    if ONLY_SUM.fullmatch(part) and PAY_HEAD.fullmatch(before):
+    if ONLY_SUM.fullmatch(part) and (PAY_HEAD.fullmatch(before) or re.match(r"\s*[💰💶💵💸]", part) and not re.search(r"виз|оформ|докум|услуг|цен|стоим|приглаш|регистрац", before, re.I) and not FOR_WHAT.search(before) and not CLAIM.search(before)):
         return True
     return ONLY_SUM.fullmatch(part) is not None and not FOR_WHAT.search(before) and not CLAIM.search(before) and bool(TITLE.search(before) or CLEAR.search(before) or "\n" not in text[:start].strip())
 
@@ -525,6 +529,9 @@ BROKEN = re.compile(r"(?<=[^\W\d_])[ \t]*\n\s*(?=[a-zа-яёғӣқӯҳҷ])|(?i:(
 NOTHING = re.compile(r"[-–—:]\s*0\s?(?:€|евро|\$|руб|₽|zł|злот)|\+\s*service\s+charge|переводят\s+(?:вам|новичк|работник|сотрудник|водител)|\bбез\s+[^.\n]{0,40}предоплат|\b(?:компенсируем|возмещаем)\b", re.I)  # с человека ничего не берут
 
 
+RENT = re.compile(r"\b(?:жиль[её]|проживание)\b\W{0,4}(?:предоставля\w+(?:\s+работодател\w+)?\W{0,4})?\d[\d ]*\s?(?:€|евро|\$|zł|злот\w*)\s*(?:/|в)\s*мес\w*\W+с\s+человека", re.I)  # «жильё: 250 € / месяц, с человека» - аренда
+
+
 def line_signs(text):
     """То же для готового текста, где переносы строк уже расставлены."""
     found = []
@@ -551,7 +558,9 @@ def line_signs(text):
             same = [x for x in same if x[0] != "вычет"]
         if not same:  # одну фразу дважды не показываем
             found.append((code, part))
-    return found
+    rent = [m[0] for m in RENT.finditer(text)] if any(code == "деньги" for code, _ in found) else []
+    return [(code, part) for code, part in found
+            if not (code == "паспорт" and ASK_FIRST.search(part) and not TAKEN.search(part) and not re.search(r"оста[её]тся|останет|хран|держ|забер|забир|сда[её]", part, re.I)) and not (code == "деньги" and any(part.strip() in x for x in rent))]
 
 
 def gap(most):

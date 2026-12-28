@@ -25,8 +25,18 @@ SIGNS = {  # номер в prompt_proof.md -> (что увидит челове�
     15: ("Известная компания, а почта личная", "НОМ"),
 }
 RICH = {9: 2500, 14: 4000}  # с какой суммы в месяц доход считается слишком большим
+US = re.compile(r"\bСША\b|\bUSA?\b|\bв\s+Америке\b|Нью-?\s?Йорк|Лос-?\s?Анджелес|Чикаго|Майами|Калифорни|Флорид", re.I)  # там и за простую работу платят больше
+ABOUT = {  # о чём обязательно должна быть цитата, иначе модель привела не ту фразу
+    2: re.compile(r"паспорт|докум|\bдок(?:и|ов|ам)\b|\bзагран|\bксив|виз|карт|\bвнж\b|шиноснома|ҳуҷҷат|passport|document|permit", re.I),
+    5: re.compile(r"виз|договор|докум|биометр|биопаспорт|легал|турист|оформ|разреш|официал|ч[её]рную|границ|g-?1|k-?eta|контракт|статус|убежищ|беженц|гражд|паспорт|шартнома|раводид|ҳуҷҷат|visa|contract|permit|border|document|cash", re.I),
+}
 SKILLED = re.compile(r"электрик|столяр|сварщ|водител|инженер|врач|программист|механик|техник|прораб|бухгалтер|каменщ|монтажник|маляр|плиточник|бригадир", re.I)
 EASY = re.compile(r"без\s+опыта|опыт\w*\s+(?:не\s|необяз)|удал[её]н|онлайн", re.I)
+
+
+def number_of(text):
+    """«1 500», «900,00», «4.300» -> число."""
+    return float(re.sub(r"\D", "", re.sub(r"[.,]\d{1,2}$", "", re.sub(r"[^\d.,]", "", text).strip(".,"))) or 0)
 
 
 def question(ad):
@@ -58,17 +68,22 @@ def check(answer, ad):
     number = int(number[0])
     quotes = [q.strip(" «»\"'“”") for part in parts[2:] for q in part.split("~")]
     real = [q for q in quotes if is_real(q, ad)]
+    if not real and number == 9 and EASY.search(ad):  # модель повторила признак вместо цитаты, а сумму и «без опыта» код видит сам
+        real = [m[0].strip() for m in re.finditer(r"\d[\d .,]*(?:[-–—]\s*\d[\d .,]*)?(?:€|\$|евро|доллар\w*)", ad, re.I) if number_of(re.split("[-–—]", m[0])[-1]) >= RICH[9]][:1]
+        quotes = real
     if not real or len(real) < len([q for q in quotes if q]) / 2:
         return "НЕТ", "", ""  # таких слов в объявлении нет: модель их придумала
-    if number == 12 and not simple.WAR.search(ad):
+    if number in ABOUT and not ABOUT[number].search(" ".join(real)):
+        return "НЕТ", "", ""
+    if number == 12 and not (simple.WAR.search(ad) and simple.WAR.search(" ".join(real))):
         return "НЕТ", "", ""  # полицейский или военный билет для приёма на работу - не военная служба
     if number == 15 and not re.search(r"[a-zа-яё]{3}", re.sub(r"\[?\bпочта\b.*|\S*@\S*|gmail\S*|\w+\.(?:ru|com)", "", " ".join(real), flags=re.I), re.I):
         return "НЕТ", "", ""  # почта есть, а какая компания известная, модель не показала
     if number == 14 and SKILLED.search(ad) and not EASY.search(ad):
         return "НЕТ", "", ""  # опытный мастер столько и получает
     if number in RICH:
-        sums = [float(re.sub(r"\D", "", n)) for n in re.findall(r"\d[\d .,]*(?=\s*(?:[-–—]|€|\$|евро|eur|usd|доллар))|(?<=[€$])\s?\d[\d .,]*", ad, re.I) if re.sub(r"\D", "", n)]
-        if sums and max(s for s in sums if s < 100000 or s == min(sums)) < RICH[number]:
+        sums = [number_of(n) for n in re.findall(r"\d[\d .,]*(?=\s*(?:[-–—]|€|\$|евро|eur|usd|доллар))|(?<=[€$])\s?\d[\d .,]*", ad, re.I) if number_of(n)]
+        if sums and max(s for s in sums if s < 100000 or s == min(sums)) < (5000 if number == 14 and US.search(ad) and re.search(r"\$|\bUSD\b|доллар", ad, re.I) else RICH[number]):
             return "НЕТ", "", ""
     return "ДА", number, " … ".join(real[:2])[:200]
 
