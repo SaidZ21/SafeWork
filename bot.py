@@ -658,9 +658,9 @@ def prove(ad, answer):
     try:
         said = ask_model(proof.question(text), gemini or None, wait=15, temperature=0)
         if small:
-            return answer + CLEAN if proof.clean(said) else answer
+            return answer + CLEAN if proof.clean(said) and not minor.ALARM.search(said) else answer
         found = proof.check(said, text)
-        if found and found[0] == "НЕТ" and proof.clean(said) and found[1] and minor.only(ad, [found[1]]):
+        if found and found[0] == "НЕТ" and proof.clean(said) and found[1] and not minor.ALARM.search(said) and minor.only(ad, [found[1]]):
             return answer + proof.line(found) + CLEAN  # обмана в тексте нет, спросить осталось мелочь, и сам код ничего рискованного не видит
     except BotError as e:
         print(f"доказательство: {e}", file=sys.stderr)
