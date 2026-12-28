@@ -702,7 +702,7 @@ def decide(ad, answer, texts, site=None):
     Одна на русский и таджикский ответ и на скрипт подсчёта точности, чтобы они не разошлись."""
     model, reasons, agency, country = parse_answer(answer)
     codes, doubt = answer_codes(answer, reasons), None
-    if model == "Подозрительно" and not partial() and not danger(ad, texts):
+    if model == "Подозрительно" and not partial() and not any(code != "вычет" for code, _ in simple.signs(ad)):
         reasons, doubt, false = simple.groundless(ad, reasons, agency)
         codes = [c for c in codes if FALSE_CODE.get(c) not in false]  # выдуманную причину не показываем
     if doubt:
