@@ -28,6 +28,7 @@ RICH = {9: 2500, 14: 4000}  # с какой суммы в месяц доход 
 US = re.compile(r"\bСША\b|\bUSA?\b|\bв\s+Америке\b|Нью-?\s?Йорк|Лос-?\s?Анджелес|Чикаго|Майами|Калифорни|Флорид", re.I)  # там и за простую работу платят больше
 ABOUT = {  # о чём обязательно должна быть цитата, иначе модель привела не ту фразу
     2: re.compile(r"паспорт|докум|\bдок(?:и|ов|ам)\b|\bзагран|\bксив|виз|карт|\bвнж\b|шиноснома|ҳуҷҷат|passport|document|permit", re.I),
+    11: re.compile(r"\d|плат|бонус|деньг|процент|вознагражд|служб|контракт|военн|пул|pay|\$|€|₽", re.I),
     5: re.compile(r"виз|договор|докум|биометр|биопаспорт|легал|турист|оформ|разреш|официал|ч[её]рную|границ|g-?1|k-?eta|контракт|статус|убежищ|беженц|гражд|паспорт|шартнома|раводид|ҳуҷҷат|visa|contract|permit|border|document|cash", re.I),
 }
 SKILLED = re.compile(r"электрик|столяр|сварщ|водител|инженер|врач|программист|механик|техник|прораб|бухгалтер|каменщ|монтажник|маляр|плиточник|бригадир", re.I)
@@ -56,6 +57,12 @@ def is_real(quote, ad):
     return len(words) >= 3 and sum(w in ad.lower() for w in words) >= .75 * len(words)
 
 
+def copied(quotes, number):
+    """Цитата взята не из объявления, а из описания признака в вопросе."""
+    sign = re.search(rf"^{number}\. (.+)$", PROMPT.read_text(encoding="utf-8"), re.M)
+    return bool(quotes and sign) and all(len(plain(q)) >= 12 and plain(q) in plain(sign[1]) for q in quotes)
+
+
 def check(answer, ad):
     """Ответ на второй вопрос -> («ДА», номер, цитата), («НЕТ», вопрос, "") или None, если ответ не по формату."""
     line = next((x for x in answer.splitlines() if re.match(r"\W*(?:ДА|НЕТ)\b", x.strip(), re.I)), "")
@@ -71,6 +78,8 @@ def check(answer, ad):
     if not real and number == 9 and EASY.search(ad):  # модель повторила признак вместо цитаты, а сумму и «без опыта» код видит сам
         real = [m[0].strip() for m in re.finditer(r"\d[\d .,]*(?:[-–—]\s*\d[\d .,]*)?(?:€|\$|евро|доллар\w*)", ad, re.I) if number_of(re.split("[-–—]", m[0])[-1]) >= RICH[9]][:1]
         quotes = real
+    if not real and copied(quotes, number):
+        return None  # вместо фразы из объявления модель повторила сам признак. Это не ответ, поэтому 🔴 остаётся
     if not real or len(real) < len([q for q in quotes if q]) / 2:
         return "НЕТ", "", ""  # таких слов в объявлении нет: модель их придумала
     if number in ABOUT and not ABOUT[number].search(" ".join(real)):
@@ -81,6 +90,8 @@ def check(answer, ad):
         return "НЕТ", "", ""  # почта есть, а какая компания известная, модель не показала
     if number == 14 and SKILLED.search(ad) and not EASY.search(ad):
         return "НЕТ", "", ""  # опытный мастер столько и получает
+    if number == 9 and re.search(r"\bопыт\w*\s[^\n]{0,40}\bот\s+\d", ad, re.I) and not re.search(r"без\s+опыта|опыт\w*\s+(?:не\s|необяз)", ad, re.I):
+        return "НЕТ", "", ""  # опыт требуют, значит, это не лёгкие деньги для новичка
     if number in RICH:
         sums = [number_of(n) for n in re.findall(r"\d[\d .,]*(?=\s*(?:[-–—]|€|\$|евро|eur|usd|доллар))|(?<=[€$])\s?\d[\d .,]*", ad, re.I) if number_of(n)]
         if sums and max(s for s in sums if s < 100000 or s == min(sums)) < (5000 if number == 14 and US.search(ad) and re.search(r"\$|\bUSD\b|доллар", ad, re.I) else RICH[number]):
