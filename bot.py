@@ -36,6 +36,7 @@ import check_registry as registry
 import contacts
 import contract
 import links
+import proof
 import rules
 import simple
 import stats
@@ -631,7 +632,7 @@ def judge(ad):
         turn[1] += 1
     try:
         with turn[0]:  # одинаковые объявления, присланные одновременно, ждут одну оценку
-            return judged(prompt, key)
+            return judged(prompt, key, ad)
     finally:
         with _checked_lock:
             turn[1] -= 1
@@ -642,7 +643,21 @@ def judge(ad):
 _turns = {}  # отпечаток объявления -> [замок, сколько человек ждут]
 
 
-def judged(prompt, key):
+def prove(ad, answer):
+    """К ответу 🔴 добавляет доказательство: какими словами обман написан в объявлении. Если код сам нашёл опасную фразу, спрашивать незачем.
+    Когда второй вопрос остался без ответа, 🔴 не трогаем."""
+    if parse_answer(answer)[0] != "Подозрительно" or any(code != "вычет" for code, _ in simple.signs(ad)):
+        return answer
+    text = hide_personal(ad)
+    try:
+        found = proof.check(ask_model(proof.question(text), with_spare([m for m in models() if is_gemini(m)]) or None, wait=15, temperature=0), text)
+    except BotError as e:
+        print(f"доказательство: {e}", file=sys.stderr)
+        return answer
+    return answer + proof.line(found) if found else answer
+
+
+def judged(prompt, key, ad):
     with _checked_lock:
         until, answer = _checked.get(key, (0, None))
         if time.time() < until:
@@ -654,6 +669,7 @@ def judged(prompt, key):
     except BotError:  # в базе этой оценки нет или она записана по старым правилам
         (answer, days), left = ask_judges(prompt), 3600
         parse_answer(answer)  # ответ не по формату не запоминаем
+        answer = prove(ad, answer)
         if not days:
             return answer
         saved = stats.remember(key, answer, days, again=old)
@@ -701,8 +717,13 @@ def decide(ad, answer, texts, site=None):
     а причины в тексте нет (simple.groundless). Тогда 🟡 с вопросом, но не 🟢.
     Одна на русский и таджикский ответ и на скрипт подсчёта точности, чтобы они не разошлись."""
     model, reasons, agency, country = parse_answer(answer)
-    codes, doubt = answer_codes(answer, reasons), None
-    if model == "Подозрительно" and not partial() and not any(code != "вычет" for code, _ in simple.signs(ad)):
+    codes, doubt, shown = answer_codes(answer, reasons), None, proof.read(answer)
+    if model == "Подозрительно" and shown and shown[0] == "ДА":
+        title, code = proof.SIGNS[shown[1]]
+        reasons, codes = [f"{title}. В объявлении написано «{shown[2]}»"], [code]
+    elif model == "Подозрительно" and shown and not partial():
+        model, reasons, codes = "Проверить", [shown[1] or ru.PROBLEM["fits"], ru.WHO_HIRES], ["fits", "КОРФАРМО"]
+    elif model == "Подозрительно" and not partial() and not any(code != "вычет" for code, _ in simple.signs(ad)):
         reasons, doubt, false = simple.groundless(ad, reasons, agency)
         codes = [c for c in codes if FALSE_CODE.get(c) not in false]  # выдуманную причину не показываем
     if doubt:
