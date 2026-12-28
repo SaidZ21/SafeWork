@@ -712,6 +712,14 @@ def item(reason):
 FALSE_CODE = {"ПУЛ": "pays", "АРТИШ": "war", "НОМ": "brand", "ДАРОМАД": "rich"}  # метка причины - что проверил simple.groundless
 
 
+def phrase(ad, verdict, shown, texts):
+    """Фраза из объявления, на которой держится 🔴, или None. Её нашла модель во втором вопросе или сам код."""
+    if verdict != "Подозрительно":
+        return None
+    part = shown[2] if shown and shown[0] == "ДА" else next((hide_personal(p) for code, p in simple.signs(ad) if code != "вычет"), None)
+    return texts.QUOTE.format(part.replace("«", "").replace("»", "").strip()) if part else None
+
+
 def decide(ad, answer, texts, site=None):
     """Оценка объявления: ответ модели плюс всё, что проверил код. Код делает её строже. Мягче только в одном случае: модель поставила 🔴,
     а причины в тексте нет (simple.groundless). Тогда 🟡 с вопросом, но не 🟢.
@@ -720,7 +728,7 @@ def decide(ad, answer, texts, site=None):
     codes, doubt, shown = answer_codes(answer, reasons), None, proof.read(answer)
     if model == "Подозрительно" and shown and shown[0] == "ДА":
         title, code = proof.SIGNS[shown[1]]
-        reasons, codes = [f"{title}. В объявлении написано «{shown[2]}»"], [code]
+        reasons, codes = [title], [code]
     elif model == "Подозрительно" and shown and not partial():
         model, reasons, codes = "Проверить", [shown[1] or ru.PROBLEM["fits"], ru.WHO_HIRES], ["fits", "КОРФАРМО"]
     elif model == "Подозрительно" and not partial() and not any(code != "вычет" for code, _ in simple.signs(ad)):
@@ -737,7 +745,7 @@ def decide(ad, answer, texts, site=None):
     why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if model == "Нормально" and not caught else None
     verdict = "Подозрительно" if caught else "Проверить" if why else model
     return SimpleNamespace(model=model, verdict=verdict, why=why, reasons=[r for r in reasons if not CODE.search(r)], codes=codes, agency=agency,
-                           country=country, rule=rule, who=who, caught=caught, danger=found, unknown=unknown and not (caught and calm))
+                           country=country, rule=rule, who=who, caught=caught, danger=found, phrase=phrase(ad, model, shown, texts), unknown=unknown and not (caught and calm))
 
 
 def check_ad(ad, site=None):
@@ -776,6 +784,8 @@ def check_ad(ad, site=None):
         reasons = [r for r in reasons if not r.lower().startswith("уточн")]
     if reasons:
         blocks.append(SUBTITLES[verdict] + "\n" + "\n".join(map(item, reasons[:5])))
+    if d.phrase:
+        blocks.append(d.phrase)
     if ask:
         blocks.append(BEFORE + "\n" + "\n".join(item(re.sub(r"^уточн\w+,?\s*", "", r, flags=re.I)) for r in ask))
     if unknown:
@@ -1312,6 +1322,8 @@ def check_ad_tj(ad, site=None):
             "- " + (tj.PROBLEM.get(c) or tj.SIGNS[c][1]) for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
         if reasons and (not codes or (verdict == "Подозрительно" and set(codes) <= tj.QUESTIONS)):  # готового текста нет: лучше объяснить по-русски, чем не объяснить
             blocks.append(tj.IN_RUSSIAN + "\n" + "\n".join("- " + r for r in reasons[:3]))
+    if d.phrase:
+        blocks.append(d.phrase)
     if unknown:
         blocks.append(tj.UNCONFIRMED)
     if agency and worth_showing(agency, country, ad):

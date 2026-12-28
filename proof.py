@@ -57,6 +57,16 @@ def is_real(quote, ad):
     return len(words) >= 3 and sum(w in ad.lower() for w in words) >= .75 * len(words)
 
 
+def exact(quote, ad):
+    """Фраза так, как она стоит в объявлении. Если модель её пересказала, берём самое похожее место из текста."""
+    if all(plain(x) in plain(ad) for x in re.split(r"…|\.{3}", quote)):
+        return quote
+    words = {w[:5] for w in re.findall(r"[a-zа-яё0-9ғӣқӯҳҷ]{4,}", quote.lower())}
+    parts = [p.strip(" -–—•,") for p in re.split(r"(?<=[.!?;])\s+|\n", ad) if p.strip()]
+    best = max(parts, key=lambda p: (sum(w in p.lower() for w in words), -len(p)))
+    return best if len(best) <= 160 else best[:160].rsplit(" ", 1)[0] + "…"
+
+
 def copied(quotes, number):
     """Цитата взята не из объявления, а из описания признака в вопросе."""
     sign = re.search(rf"^{number}\. (.+)$", PROMPT.read_text(encoding="utf-8"), re.M)
@@ -96,7 +106,8 @@ def check(answer, ad):
         sums = [number_of(n) for n in re.findall(r"\d[\d .,]*(?=\s*(?:[-–—]|€|\$|евро|eur|usd|доллар))|(?<=[€$])\s?\d[\d .,]*", ad, re.I) if number_of(n)]
         if sums and max(s for s in sums if s < 100000 or s == min(sums)) < (5000 if number == 14 and US.search(ad) and re.search(r"\$|\bUSD\b|доллар", ad, re.I) else RICH[number]):
             return "НЕТ", "", ""
-    return "ДА", number, " … ".join(real[:2])[:200]
+    shown = list(dict.fromkeys(exact(q, ad).replace("|", " ").strip(" .") for q in real[:2]))
+    return "ДА", number, " … ".join(shown)
 
 
 def line(found):
