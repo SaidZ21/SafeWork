@@ -36,6 +36,7 @@ import check_registry as registry
 import contacts
 import contract
 import links
+import own_model
 import rules
 import simple
 import stats
@@ -46,7 +47,7 @@ from personal import hide_personal
 from texts_ru import (
     ABOUT_CONTRACT, ADDED, ADVICE, ADVICE_NOBODY, ADVICE_STOP, ASK_AGENCY, BEFORE, BOLD, BTN_AGENCY, BTN_BACK, BTN_CHECK, BTN_COUNTRY, BTN_RU, BTN_TJ,
     CHAT, CHAT_TJ, CODE_BY_NAME_TJ, CONTACTS, CONTRACT, CONTRACT_PHOTO_ERRORS, COUNTRY_INFO, COUNTRY_NAMES, COUNTRY_OF, EXTRA, EXTRA_CODES, FLAGS,
-    FREE_TJ, KOREAN, LINK_ERRORS, MONEY, NOT_OPENED, NO_NAME, ONE_NOTE, PART_NOTE, PDF_ERRORS, PDF_WAIT, PHOTO_ERRORS, PICK_ASK, PRIVACY, PROBLEM,
+    FREE_TJ, KOREAN, LINK_ERRORS, MONEY, NOT_OPENED, NO_NAME, ONE_NOTE, OWN_ASK, OWN_NOTE, PART_NOTE, PDF_ERRORS, PDF_WAIT, PHOTO_ERRORS, PICK_ASK, PRIVACY, PROBLEM,
     READ_CONTRACT, READ_CONTRACT_PHOTOS, READ_PHOTO, READY, REMINDER, REPORT, SHARE_TEXT, SMALL_TALK, SUBTITLES, TEXT_CUT, TEXT_HIDDEN, THANKS, TITLES,
     TO_DO, UNCONFIRMED)
 
@@ -531,6 +532,7 @@ def free_mail(ad):
 _checked = {}
 _checked_lock = threading.Lock()
 ONE = "\nБЕЗ ВТОРОЙ ПРОВЕРКИ"  # пометка к ответу: «Нормально» сказала одна запасная модель, проверить её было некому
+SPARE = "\nЗАПАСНАЯ МОДЕЛЬ"      # «Нормально» сказали запасные модели, а не Gemini: такой ответ проверяет ещё и своя модель
 
 
 def partial():
@@ -549,11 +551,11 @@ def danger(ad, texts):
     return (texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", "")), texts.ASK_MONEY) if part else None
 
 
-def not_green(ad, agency, country, rule, who, unknown, found, one):
+def not_green(ad, agency, country, rule, who, unknown, found, one, own=None):
     """Почему 🟢 ставить нельзя, хотя модель сказала «Нормально», или None. Один порядок для русского и таджикского ответа."""
     return next((why for why, true in (
         ("опасное", found), ("правило", rules.stricter(rule) or contacts.stricter(who)), ("почта", free_mail(ad) and not contacts.agent_mail(ad)),
-        ("реестр", registry_problem(agency, country, ad)), ("агентство", unknown), ("часть", partial()), ("одна модель", one)) if true), None)
+        ("реестр", registry_problem(agency, country, ad)), ("агентство", unknown), ("своя модель", own), ("часть", partial()), ("одна модель", one)) if true), None)
 
 
 def fit(ad, texts):
@@ -616,7 +618,7 @@ def ask_judges(prompt):
     answer = min(found)[1] if found else ask_model(prompt, spare, wait=40, temperature=0)
     if len(found) < 2 and parse_answer(answer)[0] == "Нормально":
         return answer + ONE, 0  # не запоминаем: в следующий раз объявление проверят заново
-    return answer, 1
+    return answer + (SPARE if parse_answer(answer)[0] == "Нормально" else ""), 1
 
 
 def judge(ad):
@@ -703,7 +705,8 @@ def decide(ad, answer, texts, site=None):
     calm = model != "Подозрительно"
     caught, found = contacts.accused(who, ad), danger(ad, texts) if calm else None
     unknown = calm and unconfirmed(agency, country, ad)
-    why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if model == "Нормально" and not caught else None
+    own = own_model.verdict(ad) if model == "Нормально" and (SPARE in answer or ONE in answer) else None  # после Gemini своя модель не нужна
+    why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer, own) if model == "Нормально" and not caught else None
     verdict = "Подозрительно" if caught else "Проверить" if why else model
     return SimpleNamespace(model=model, verdict=verdict, why=why, reasons=[r for r in reasons if not CODE.search(r)], codes=answer_codes(answer, reasons), agency=agency,
                            country=country, rule=rule, who=who, caught=caught, danger=found, unknown=unknown and not (caught and calm))
@@ -730,6 +733,8 @@ def check_ad(ad, site=None):
         reasons = ["Почему почта на бесплатном сервисе, а не на сайте компании?"]
     elif why == "реестр":
         reasons = [PROBLEM[registry_problem(agency, country, ad)]]
+    elif why == "своя модель":
+        note, reasons = OWN_NOTE, [OWN_ASK]
     elif why == "часть":
         note, unfinished = PART_NOTE, True
     _found.country, _found.verdict = country, verdict
@@ -1257,7 +1262,7 @@ def check_ad_tj(ad, site=None):
     alone = why in ("опасное", "правило", "агентство") or bool(d.caught and d.model != "Подозрительно")  # других вопросов нет
     if why in ("почта", "реестр"):
         codes = ["НОМ"] if why == "почта" else [registry_problem(agency, country, ad)]
-    elif why in ("часть", "одна модель"):
+    elif why in ("часть", "одна модель", "своя модель"):
         codes, unfinished = None, why == "часть"
     if verdict == "Проверить" and codes:  # здесь нужны вопросы работодателю, а не замечания
         codes = [c for c in codes if c in tj.QUESTIONS or c == "НОМ" or c in tj.PROBLEM] or ["КОРФАРМО"]
@@ -1275,7 +1280,7 @@ def check_ad_tj(ad, site=None):
             more += [tj.PROBLEM.get(c) or tj.SIGNS[c][1] for c in list(dict.fromkeys(codes or []))[:3]]
         blocks += [found[0]] + ([tj.SUBTITLES[verdict] + "\n" + "\n".join("- " + x for x in more)] if more else [])
     elif codes is None:
-        blocks.append(tj.PART_NOTE if unfinished else tj.ONE_NOTE)
+        blocks += [tj.OWN_NOTE, tj.SUBTITLES[verdict] + "\n- " + tj.OWN_ASK] if why == "своя модель" else [tj.PART_NOTE if unfinished else tj.ONE_NOTE]
     elif verdict != "Нормально" and not alone:
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
             "- " + (tj.PROBLEM.get(c) or tj.SIGNS[c][1]) for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
@@ -1570,8 +1575,18 @@ def without_model(text, tajik):
     return texts.OFFLINE
 
 
+def quotes(found, texts):
+    """Фразы из simple.signs и что про них узнать, не больше трёх."""
+    return [texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", "")) + " " + texts.CAREFUL[code] for code, part in found[:3]]
+
+
+HOUSING = re.compile(r"жиль|прожив|комнат|квартир|общежит|хостел", re.I)
+FOR_JOB = re.compile(r"виз|оформл|документ|приглаш|разрешен|ваканси|трудоустр|работ|услуг|мест", re.I)
+
+
 def check_by_words(ad, tajik, site=None):
-    """Проверка объявления без модели. Оценки здесь нет: слова не видят смысла. Бот показывает фразу и говорит, что про неё узнать."""
+    """Проверка объявления, когда не ответила ни одна языковая модель. Слова не видят смысла, поэтому бот показывает фразу и говорит, что про неё узнать.
+    Оценку ставит только своя модель и только 🔴 или 🟡. Если она ничего не увидела или не работает, оценки нет."""
     texts = tj if tajik else ru
     found = simple.signs(ad)
     country = simple.country(ad)
@@ -1579,9 +1594,18 @@ def check_by_words(ad, tajik, site=None):
     rule = rules.find(ad, country)
     if found or who or rule:
         _found.country = country
+    own = own_model.verdict(ad)
+    if own == "Подозрительно" and found and all(code == "деньги" and HOUSING.search(part) and not FOR_JOB.search(part) for code, part in found):
+        own = "Проверить"  # плата только за жильё - не обман, а своя модель их путает
+    if own and contacts.accused(who, ad):  # в объявлении поддельный адрес известной фирмы
+        own = "Подозрительно"
+    if own:
+        _found.country, _found.verdict = country, own
+        notes = quotes(found, texts) or [texts.OWN_NO_PHRASE]
+        return "\n\n".join([texts.TITLES[own], texts.OWN_ALONE[own], *notes, *contact(who, tajik), *law(rule, tajik), texts.ADVICE[own], texts.BY_WORDS])
     if not found:
         return "\n\n".join([*contact(who, tajik), *law(rule, tajik), texts.NOT_CHECKED + " " + texts.URGENT])
-    notes = [texts.QUOTE.format(hide_personal(part).replace("«", "").replace("»", "")) + " " + texts.CAREFUL[code] for code, part in found[:3]]
+    notes = quotes(found, texts)
     return "\n\n".join([texts.ATTENTION + "\n" + notes[0], *notes[1:], *contact(who, tajik), *law(rule, tajik), texts.BY_WORDS])
 
 

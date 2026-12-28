@@ -26,3 +26,8 @@ jobs:
       - run: python tests/test_contract.py
       - run: python tests/test_links.py
       - run: python tests/test_stats.py
+      - run: python tests/test_own_model.py
+      - run: pip install -r requirements.txt
+      - run: python tests/test_own_model.py --full
+      - run: python tests/test_edge.py
+      - run: python tests/test_failures.py
