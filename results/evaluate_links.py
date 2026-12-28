@@ -26,7 +26,7 @@ def main(labels, out):
             for attempt in range(5):
                 try:
                     ad = links.read_link(row["Ссылка"])
-                    found = bot.decide(ad, bot.ask_model(bot.build_prompt(ad, codes=True), queue, temperature=0), bot)  # то же решение, что видит человек
+                    found = bot.decide(ad, bot.ask_model(bot.build_prompt(ad, codes=True), queue, temperature=0), bot.ru)  # то же решение, что видит человек
                     line = f"{row['№']} | {found.verdict} | {f'код: {found.why}' if found.why else '; '.join(found.reasons)}"
                     break
                 except (bot.BotError, links.LinkError) as e:

@@ -93,7 +93,7 @@ def verdicts():
         rows = p["reply_markup"]["inline_keyboard"]
         rules, up, down, friend = LABELS[lang]
         stop = verdict == "Подозрительно" and code in bot.STOP
-        check(f"{name}: совет не откликаться", ((tj if lang == "tj" else bot).ADVICE_STOP in p["text"]) == stop, p["text"])
+        check(f"{name}: совет не откликаться", ((tj if lang == "tj" else bot.ru).ADVICE_STOP in p["text"]) == stop, p["text"])
         want = ([rules] if country != "нет" else []) + [up, down, friend]
         got = [b["text"] for r in rows for b in r]
         check(f"{name}: кнопки", len(got) == len(want) and all(w in g for w, g in zip(want, got)), got)
@@ -130,10 +130,10 @@ def menus():
 def twins():
     """В русских и таджикских текстах один и тот же набор ответов."""
     for name in ("TITLES", "ADVICE", "LINK_ERRORS", "PHOTO_ERRORS", "COUNTRY_NAMES", "REPORT", "SMALL_TALK", "CAREFUL", "PROBLEM"):
-        check(f"тексты на двух языках: {name}", getattr(bot, name).keys() == getattr(tj, name).keys())
+        check(f"тексты на двух языках: {name}", getattr(bot.ru, name).keys() == getattr(tj, name).keys())
     check("слова реестров на двух языках", bot.registry.WORDS.keys() == tj.REGISTRY_WORDS.keys())
     check("готовый ответ на каждую беду на двух языках", bot.READY.keys() == bot.TROUBLE_TJ.keys() and set(bot.TROUBLE_TJ.values()) <= tj.ANSWERS.keys())
-    check("на каждое условие есть совет", {c for c, _ in simple.SIGNS + simple.MORE} == bot.CAREFUL.keys())
+    check("на каждое условие есть совет", {c for c, _ in simple.SIGNS + simple.MORE} == bot.ru.CAREFUL.keys())
     for c in bot.COUNTRY_INFO:
         check(f"справка {c}: дата и источник", all(re.search(r"(Проверено|Санҷида шуд) \d\d\.\d\d\.20\d\d\. (Источник|Манбаъ) \S", t[c]) for t in (bot.COUNTRY_INFO, tj.INFO)), bot.COUNTRY_INFO[c][-120:])
     check("тексты на двух языках: справки", bot.COUNTRY_INFO.keys() == tj.INFO.keys() == bot.FLAGS.keys() == bot.COUNTRY_OF.keys())
@@ -145,7 +145,7 @@ def troubles():
         def f(*a, **k):
             raise error
         return f
-    for lang, texts in (("ru", bot), ("tj", tj)):
+    for lang, texts in (("ru", bot.ru), ("tj", tj)):
         chat = next(_chat)
         bot._lang[chat] = lang
         for code, text in texts.LINK_ERRORS.items():
@@ -301,7 +301,7 @@ def korea():
 def greeting():
     """Приветствие короткое, а подробности о данных лежат в /privacy."""
     ready = bot.pdf_ready
-    for lang, words, chat in (("ru", bot, next(_chat)), ("tj", tj, next(_chat))):
+    for lang, words, chat in (("ru", bot.ru, next(_chat)), ("tj", tj, next(_chat))):
         bot._lang[chat] = lang
         for on in (True, False):
             bot.pdf_ready = lambda on=on: on
@@ -571,7 +571,7 @@ def lengths():
             found = simple.signs(text)
             check(f"стоит спросить: {text[:60]}", len(found) == 1 and found[0][0] == code and found[0][1] in phrase, found)
     text = say("без модели: фраза и совет", text="Склад в Польше, 2500 евро. Предоплата за жильё 150 евро. Компания оплатит визу 400 евро.")["text"]
-    check("без модели: нет обвинения", text.startswith(bot.ATTENTION + "\nВ объявлении написано «Предоплата за жильё 150 евро».") and "визу" not in text and not re.search("[🔴🟡🟢]|обман", text), text)
+    check("без модели: нет обвинения", text.startswith(bot.ru.ATTENTION + "\nВ объявлении написано «Предоплата за жильё 150 евро».") and "визу" not in text and not re.search("[🔴🟡🟢]|обман", text), text)
     bot.ask_model = ASK
 
 
@@ -586,18 +586,18 @@ def no_models():
             ("ru", "хозяин забрал паспорт", bot.READY["БЕДА"]), ("ru", "хозяин не платит зарплату 2 месяца", bot.READY["ЗАРПЛАТА"]), ("ru", "я отправил им фото паспорта в вотсап что делать", bot.READY["ПАСПОРТ"]),
             ("tj", "Маошамро намедиҳанд", tj.ANSWERS["МУЗД"][1]), ("tj", "паспортамро фиристодам", tj.ANSWERS["ПАСПОРТ"][1]), ("tj", "300 доллар фиристодам", tj.ANSWERS["ФИРЕБ"][1]),
             ("ru", "с меня просят 200 долларов за визу, это обман?", bot.MONEY), ("tj", "Барои виза 300 доллар мепурсанд", tj.ANSWERS["ПУЛ"][1]),
-            ("ru", "Склад в Польше, 2500 евро, виза 400 евро предоплата", bot.CAREFUL["деньги"]), ("tj", "Ба Олмон коргар лозим, 3000 евро, барои ҳуҷҷат 500 евро", tj.CAREFUL["деньги"]),
-            ("ru", "Курьер в Москве, 15000 руб в день, забирать конверты у людей", bot.CAREFUL["курьер"]), ("ru", AD["ru"], bot.NOT_CHECKED), ("tj", AD["tj"], tj.NOT_CHECKED),
+            ("ru", "Склад в Польше, 2500 евро, виза 400 евро предоплата", bot.ru.CAREFUL["деньги"]), ("tj", "Ба Олмон коргар лозим, 3000 евро, барои ҳуҷҷат 500 евро", tj.CAREFUL["деньги"]),
+            ("ru", "Курьер в Москве, 15000 руб в день, забирать конверты у людей", bot.ru.CAREFUL["курьер"]), ("ru", AD["ru"], bot.ru.NOT_CHECKED), ("tj", AD["tj"], tj.NOT_CHECKED),
             ("ru", "Olden Job нормальная фирма?", "есть в официальном реестре Польши"), ("ru", "агентство Дилшод Тревел надёжное?", "«Дилшод Тревел» нет в реестрах"), ("tj", "Ширкати Olden Job боэътимод аст?", "феҳристи расмии Полша ҳаст"),
             ("ru", "хочу поехать в корею работать", "По программе EPS"), ("ru", "а патент нужен?", "Для работы нужен патент"), ("tj", "Ба Корея рафтан мехоҳам", "EPS"),
-            ("ru", "какая профессия лучше?", bot.OFFLINE), ("tj", "Кадом касб беҳтар аст?", tj.OFFLINE)):
+            ("ru", "какая профессия лучше?", bot.ru.OFFLINE), ("tj", "Кадом касб беҳтар аст?", tj.OFFLINE)):
         chat = next(_chat)
         bot._lang[chat] = lang
         p = say(f"без моделей: {text}", chat, text=text)
         check(f"без моделей: {text}", want in p["text"], p["text"])
         check(f"без моделей, оценки нет: {text}", not re.search("[🟢🟡🔴]", p["text"]) and "Помогло" not in str(p["reply_markup"]))
     bot.open_link = lambda link: ("hh.ru", AD["ru"])
-    check("без моделей: ссылка", say("без моделей: ссылка", text="https://hh.ru/vacancy/1")["text"].endswith(bot.NOT_CHECKED + " " + bot.URGENT))
+    check("без моделей: ссылка", say("без моделей: ссылка", text="https://hh.ru/vacancy/1")["text"].endswith(bot.ru.NOT_CHECKED + " " + bot.ru.URGENT))
     bot.ask_model, bot.open_link = ASK, OPEN
 
 
@@ -610,7 +610,7 @@ def confirmed():
         registers(**({country: None} if down else {}))
         name = known[country] if found else "Nobody"
         bot.judge = lambda ad: f"1 | Склад | {verdict} | зарплата указана\nАГЕНТСТВО | {name} | {country}\nКОДЫ | МАОШ"
-        note, page = (tj if lang == "tj" else bot).UNCONFIRMED, bot.registry.PAGE[country]
+        note, page = (tj if lang == "tj" else bot.ru).UNCONFIRMED, bot.registry.PAGE[country]
         unknown = verdict != "Подозрительно" and (down or not found)
         title = f"{lang} {country} {verdict}, реестр {'молчит' if down else 'отвечает'}, {name}"
         text = say(title + ", агентство", text=texts[lang][0])["text"]
@@ -698,7 +698,7 @@ def over_limit():
     was, bot.ask_model = bot.ask_model, None  # модель здесь спрашивать нельзя
     registers()
     for lang, help_, other, want, wait in (
-            ("ru", "Работодатель забрал паспорт и не выпускает меня", "какая работа есть в Корее?", bot.READY["БЕДА"], bot.TOO_MANY),
+            ("ru", "Работодатель забрал паспорт и не выпускает меня", "какая работа есть в Корее?", bot.READY["БЕДА"], bot.ru.TOO_MANY),
             ("tj", "корфармо паспортамро гирифт", "Дар Корея чӣ кор ҳаст?", tj.ANSWERS["БАЛО"][1], tj.TOO_MANY)):
         chat = next(_chat)
         bot._lang[chat] = lang
@@ -734,8 +734,8 @@ def models():
     bot.judge = lambda ad: GOOD
     registers()
     chat = "привет, расскажи про работу"
-    for answer, want in (("ОБЪЯВЛЕНИЕ", "🔴"), ("**ОБЪЯВЛЕНИЕ**", "🔴"), ("Ответ\nОБЪЯВЛЕНИЕ", "🔴"), ("ОБЪЯВЛЕНИЕ - это вакансия", "🔴"), ("БЕДА.", bot.HOTLINE),
-                         ("Вариант\nБЕДА", bot.HOTLINE), ("ОБМАНУЛИ", "банк"), ("АГЕНТСТВО | Olden Job", "olden job"), ("АГЕНТСТВО: Olden Job", "olden job"),
+    for answer, want in (("ОБЪЯВЛЕНИЕ", "🔴"), ("**ОБЪЯВЛЕНИЕ**", "🔴"), ("Ответ\nОБЪЯВЛЕНИЕ", "🔴"), ("ОБЪЯВЛЕНИЕ - это вакансия", "🔴"), ("БЕДА.", bot.ru.HOTLINE),
+                         ("Вариант\nБЕДА", bot.ru.HOTLINE), ("ОБМАНУЛИ", "банк"), ("АГЕНТСТВО | Olden Job", "olden job"), ("АГЕНТСТВО: Olden Job", "olden job"),
                          ("АГЕНТСТВО | нет", bot.ASK_AGENCY), ("Привет! Чем помочь?", "Привет")):
         bot.ask_model = lambda *a, answer=answer, **k: answer
         check(f"разговор {answer!r}", want.lower() in say(f"разговор {answer!r}", text=chat)["text"].lower(), want)

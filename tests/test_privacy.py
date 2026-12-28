@@ -142,7 +142,7 @@ def ask_model(prompt, *a, **k):
 bot.ask_model = ask_model
 for chat, tajik in ((1, False), (2, True)):
     bot._lang[chat] = "tj" if tajik else "ru"
-    texts = bot.tj if tajik else bot
+    texts = bot.tj if tajik else bot.ru
     answer, _ = bot.reply_to_photos(["f"], CONTRACT, chat)
     check(f"договор в подписи не ушёл модели, tj={tajik}", any("Каримов" in s or "12345678" in s for s in sent), False)
     check(f"вакансия с фото проверена, tj={tajik}", texts.TITLES["Нормально"] in answer and texts.CAPTION_CONTRACT in answer, True)

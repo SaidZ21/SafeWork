@@ -243,12 +243,12 @@ def main():
         for line in lines.split("\n"):
             check(line, "паспорт" in dict(simple.signs(START["ru"] + line + ". Жильё есть.")), want)
     two = START["ru"] + "Виза 400 евро предоплата. Паспорт остаётся в отделе кадров до конца сезона."
-    for ask, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+    for ask, texts in ((bot.check_ad, bot.ru), (bot.check_ad_tj, bot.tj)):
         check("обе опасности на виду", ("400" in ask(two), "отделе кадров" in ask(two), texts.ASK_MONEY in ask(two)), (True, True, True))
     phrases = json.loads((Path(__file__).parent / "mixed_phrases.json").read_text(encoding="utf-8"))
     for kind, want in (("опасные", True), ("честные", False)):  # эти фразы писали отдельно от кода
         for line in phrases[kind]:
-            check(line, bool(bot.danger(START["ru" if re.search("[а-яё]", line, re.I) else "en"] + line + ".", bot)), want)
+            check(line, bool(bot.danger(START["ru" if re.search("[а-яё]", line, re.I) else "en"] + line + ".", bot.ru)), want)
     for answer, want in (("1 | Нормально | Подозрительно | просят деньги", "Подозрительно"), ("1 | Проверить | Нормально | ставка названа", "Проверить"), ("1 | Работа на складе | Нормально | ставка названа", "Нормально")):
         check(f"оценка из ответа: {answer}", bot.parse_answer(answer)[0], want)
     for piece in LONG:

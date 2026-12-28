@@ -67,7 +67,7 @@ def main():
         found = contacts.find(JOB + text, "UK")
         check(text, [what for _, what, _ in found], want)
         check(f"оценка для «{text}»", contacts.stricter(found), yellow)
-        for ask, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+        for ask, texts in ((bot.check_ad, bot.ru), (bot.check_ad_tj, bot.tj)):
             answer = ask(JOB + text)
             check(f"блок «{texts.CONTACTS}» для «{text}»", texts.CONTACTS in answer, bool(want))
             if yellow:
@@ -77,7 +77,7 @@ def main():
     # адреса и аккаунты, которые фирма сама назвала мошенническими
     for text in ("Пишите на info@fruitfulljobs.com", "Работа в Англии, info@FruitfulJobs.work", "Анкета https://fruitfuljobs.forms-flow.com/uk", "Ферма, пишите @fruitful_manager", "Запись https://t.me/fruitfuljobsuk",
                  "Запись t.me/FRUITFULJOBSHR", "osrodek-ru.com@mail.ru", "Виза через info@vfs.global-imigration.com"):
-        for ask, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+        for ask, texts in ((bot.check_ad, bot.ru), (bot.check_ad_tj, bot.tj)):
             answer = ask("Сбор ягод, 12 фунтов в час. " + text)
             check(f"🔴 у «{text}»", (answer[0], "fruitfuljobs.com" in answer), ("🔴", True))
     for text in ("Канал @fruitful_jobs_reviews", "Пишите @manager", "someone@mail.ru", "join_uk_job"):
@@ -94,11 +94,11 @@ def main():
     # настоящий сайт фирмы моделью не проверяем
     bot.open_link = None
     for link in ("https://www.fruitfuljobs.com/index", "hopslaboursolutions.com/sws"):
-        for lang, texts in ((False, bot), (True, bot.tj)):
+        for lang, texts in ((False, bot.ru), (True, bot.tj)):
             check(f"настоящий сайт {link}", bot.answer_text(link, 1, lang)[0].startswith(texts.OWN_SITE[:12]), True)
     # на чужой адрес в ответе нельзя случайно нажать, на настоящий можно
     for text, bad in (("Пишите @fruitful_manager", "@fruitful_manager"), ("Fruitful Jobs, info@fruitfulljobs.com", "fruitfulljobs.com"), ("Concordia, jobs@concordia-uk.com", "concordia-uk.com")):
-        for ask, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+        for ask, texts in ((bot.check_ad, bot.ru), (bot.check_ad_tj, bot.tj)):
             answer = ask(JOB + text)
             marks = {(e["type"], answer.encode("utf-16-le")[e["offset"] * 2:(e["offset"] + e["length"]) * 2].decode("utf-16-le")) for e in bot.bold(answer)}
             check(f"адрес «{bad}» не ссылка, заголовок жирный", ({x for t, x in marks if t == "code"}, ("bold", texts.CONTACTS) in marks), ({bad}, True))
@@ -113,7 +113,7 @@ def main():
     def closed(link):
         raise bot.links.LinkError("closed")
     was, bot.open_link = OPEN, closed
-    for lang, texts in ((False, bot), (True, bot.tj)):
+    for lang, texts in ((False, bot.ru), (True, bot.tj)):
         check("страница закрыта", texts.CONTACTS in bot.answer_text("https://fruitfulljobs.com/apply", 1, lang)[0], True)
         check("закрытая страница другой фирмы", texts.CONTACTS in bot.answer_text("https://praca-warszawa.pl/apply", 1, lang)[0], False)
     bot._found.partial = False
@@ -133,7 +133,7 @@ def main():
     def broken(ad):
         raise bot.BotError("нет ответа")
     bot.judge = broken
-    for lang, texts in ((False, bot), (True, bot.tj)):
+    for lang, texts in ((False, bot.ru), (True, bot.tj)):
         answer = (bot.check_ad_tj if lang else bot.check_ad)(JOB + CASES[9][0])
         check("сверка без модели", texts.CONTACTS in answer and "fruitfuljobs.com" in answer, True)
     print(f"Сбоев: {failed}")

@@ -65,7 +65,7 @@ def private():
     bot.judge = lambda ad: asked.append((ad, {})) or "1 | a | Нормально | x"
     text = "ТРУДОВОЙ ДОГОВОР\nРаботодатель: ООО «Образец». Работник: Образцов Далер Саидович обязуется работать сварщиком."
     opened, bot.open_link = bot.open_link, lambda link: ("example.com", text)
-    for tajik, words in ((False, bot), (True, bot.tj)):
+    for tajik, words in ((False, bot.ru), (True, bot.tj)):
         for ready, want in ((True, words.CONTRACT_TEXT), (False, words.CONTRACT_PHOTO_OFF)):
             bot.pdf_ready = lambda ready=ready: ready
             check(f"договор текстом, tj={tajik}, оплачено={ready}", (bot.answer_text(text, 1, tajik)[0], asked), (want, []))
@@ -73,7 +73,7 @@ def private():
     bot.open_link = opened
     bot.telegram = lambda *a, **k: {}
     bot.find_agency = bot.find_agency_tj = lambda name: "ПОИСК " + name
-    for lang, words, trouble, chat in (("ru", bot, "У меня забрали паспорт", 771), ("tj", bot.tj, "Паспортамро гирифтанд", 772)):
+    for lang, words, trouble, chat in (("ru", bot.ru, "У меня забрали паспорт", 771), ("tj", bot.tj, "Паспортамро гирифтанд", 772)):
         bot._lang[chat] = lang
         for question, start in ((words.ASK_AGENCY, ""), ("", "/agency ")):
             for said, search in ((trouble, False), ("Nordic Staffing", True)):
@@ -402,7 +402,7 @@ def photos():
     check("все заголовки выделены", len(p["entities"]), 3)
     bot.judge = lambda ad: "1 | С | Подозрительно | просят деньги; вакансия «Повар» — ПУЛ"
     check("служебные метки не видны", "ПУЛ" in bot.check_ad(ad), False)
-    for tajik, texts in ((False, bot), (True, bot.tj)):
+    for tajik, texts in ((False, bot.ru), (True, bot.tj)):
         check(f"подпись к договору, tj={tajik}", ("300 €" in bot.caption_warning("С меня просят 300 € за визу", tajik), texts.CAREFUL["деньги"] in bot.caption_warning("С меня просят 300 € за визу", tajik), bot.caption_warning("Проверьте договор", tajik)), (True, True, ""))
         opened, bot.open_link = bot.open_link, lambda link: ("hh.ru", "Склад в Польше, 5000 злотых в месяц, график 5/2")
         two = "https://hh.ru/vacancy/1 https://hh.ru/vacancy/2"
@@ -426,11 +426,11 @@ def photos():
     bot.judge = lambda ad: "1 | Склад | Подозрительно | просят деньги"
     check("правило не смягчает 🔴", bot.check_ad(seasonal + "Пишите @uk_farm_jobs")[0], "🔴")
     bot.judge = lambda ad: "1 | Склад | Нормально | указана зарплата; уточните, подходят ли ваши документы"
-    for check_ad, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+    for check_ad, texts in ((bot.check_ad, bot.ru), (bot.check_ad_tj, bot.tj)):
         for need, codes in (("Документы: паспорт ЕС / биометрия Украины / польская виза D", ("ЕС", "УКРАИНА", "ПОЛЬША")), ("Документы: статус § 24", ("§24",)), ("Визы Н2, F4, F5", ("КОРЕЯ",)),
                             ("Гражданство: любой страны, §24 тоже подходит", ()), ("Паспорт ЕС не нужен", ()), ("Берём граждан СНГ, паспорт ЕС или виза", ()), ("§24 не подходит", ()), ("Оформляем визу, паспорт ЕС не обязателен", ())):
             got = check_ad("Склад, 2500 евро в месяц, график 5/2.\n" + need)
-            check(f"документы: {need}", (got[0], texts.FIT_END in got, [c for c in bot.PAPERS if "- " + texts.PAPERS[c] in got]), ("🟢", bool(codes), [c for c in bot.PAPERS if c in codes]))
+            check(f"документы: {need}", (got[0], texts.FIT_END in got, [c for c in bot.ru.PAPERS if "- " + texts.PAPERS[c] in got]), ("🟢", bool(codes), [c for c in bot.ru.PAPERS if c in codes]))
         check("общий совет про документы не повторяется", "подходят ли ваши документы" in bot.check_ad("Склад.\nДокументы: §24"), False)
         for fee in ("Комиссия за трудоустройство 10%", "За трудоустройство берём 15% от первой зарплаты", "Комиссия за трудоустройство 100 евро", "Оригинал паспорта передаёте менеджеру", "Паспорт сдаёте администратору на хранение"):
             check(f"не 🟢: {fee}", (check_ad("Склад, 2500 евро в месяц. " + fee)[0], fee in check_ad("Склад, 2500 евро в месяц. " + fee)), ("🟡", True))
@@ -438,7 +438,7 @@ def photos():
                      "Копию паспорта передайте менеджеру", "Передайте паспорт координатору для оформления визы", "Паспорт не отдавайте менеджеру"):
             check(f"остаётся 🟢: {fine}", check_ad("Склад, 2500 евро в месяц. " + fine)[0], "🟢")
     bot.judge = lambda ad: "1 | Склад | Проверить | Кто нанимает?\nКОДЫ | КОРФАРМО"
-    for check_ad, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+    for check_ad, texts in ((bot.check_ad, bot.ru), (bot.check_ad_tj, bot.tj)):
         got = check_ad("Склад в Польше, 5000 злотых в месяц. Предоплата за визу 300 евро")
         check("🟡 показывает и предоплату, и вопросы модели", (got[0], "Предоплата за визу 300 евро" in got, texts.ASK_MONEY in got, got.count("\n- ")), ("🟡", True, True, 2))
         got = check_ad("Склад в Польше, 5000 злотых в месяц. Предоплата не требуется")
@@ -537,7 +537,7 @@ def green():
     norm = "1 | Склад | Нормально | указана зарплата\nАГЕНТСТВО | {} | {}\nКОДЫ | ДИГАР"
     bot.judge = lambda ad: norm.format("нет", "PL")
     asks = "Склад в Польше, 5000 злотых в месяц, график 5/2. "
-    for check_one, texts in ((bot.check_ad, bot), (bot.check_ad_tj, bot.tj)):
+    for check_one, texts in ((bot.check_ad, bot.ru), (bot.check_ad_tj, bot.tj)):
         lang = "tj" if texts is bot.tj else "ru"
         check(f"{lang} обычное объявление", check_one(asks).startswith(texts.TITLES["Нормально"]), True)
         for ad, quote in ((asks + "Предоплата за визу 200 евро", "Предоплата за визу 200 евро"), (asks + "Пешпардохт барои виза 200 евро", "Пешпардохт барои виза 200 евро"),

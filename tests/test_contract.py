@@ -366,7 +366,7 @@ def photos():
     bot.download_file = lambda name, limit=0: name.encode()
     say["pdf"] = answer(risks=[("ПАСПОРТ", "Паспорт работника хранится у работодателя")])
     text = snap(41, "one", "two")
-    check("договор на двух фото", text.startswith(bot.CONTRACT_PHOTO.format(n=2) + "\n\n🔴") and "(фото 2)" in text and "стр. " not in text, text)
+    check("договор на двух фото", text.startswith(bot.ru.CONTRACT_PHOTO.format(n=2) + "\n\n🔴") and "(фото 2)" in text and "стр. " not in text, text)
     check("пишет, что читает", [m["text"] for m in sent] == [bot.PDF_WAIT])
     check("фото договора видит только платный Gemini", len(asked) == 3 and all(u.startswith(bot.OPENROUTER) and json.dumps(bot.PRIVATE) in t for u, t in asked), [u for u, _ in asked])
     last = asked[-1][1]
@@ -374,15 +374,15 @@ def photos():
     bot._found.kept = None
     kept = bot.known(41) or {}
     check("договор помнится для вопросов, но не как вакансия", kept.get("contract") and not kept.get("ad"), kept)
-    check("одно фото", snap(41, "one").startswith(bot.CONTRACT_PHOTO.format(n=1)))
+    check("одно фото", snap(41, "one").startswith(bot.ru.CONTRACT_PHOTO.format(n=1)))
     text = snap(142, *["one"] * 10)
-    check("десять фото", text.startswith(bot.CONTRACT_PHOTO.format(n=10)) and asked[-1][1].count("data:image/jpeg") == 10, text)
+    check("десять фото", text.startswith(bot.ru.CONTRACT_PHOTO.format(n=10)) and asked[-1][1].count("data:image/jpeg") == 10, text)
     check("для узнавания хватает пяти", len(asked) == 6, len(asked))
 
     text = snap(43, "one", "passport", "two")
-    check("паспорт среди страниц не проверяется", bot.CONTRACT_PRIVATE.format(n="2") in text and base64.b64encode(b"passport").decode() not in asked[-1][1] and "Страница 3" in asked[-1][1], text)
+    check("паспорт среди страниц не проверяется", bot.ru.CONTRACT_PRIVATE.format(n="2") in text and base64.b64encode(b"passport").decode() not in asked[-1][1] and "Страница 3" in asked[-1][1], text)
     check("один паспорт", snap(43, "passport") == bot.PHOTO_ERRORS["document"] and len(asked) == 1)
-    check("вакансия среди фото", bot.CONTRACT_ALBUM in snap(143, "vacancy", "one") and bot.CONTRACT_ALBUM not in snap(143, "one", "two"))
+    check("вакансия среди фото", bot.ru.CONTRACT_ALBUM in snap(143, "vacancy", "one") and bot.ru.CONTRACT_ALBUM not in snap(143, "one", "two"))
     text = snap(43, "one", "blur")
     check("плохое фото тоже уходит на проверку", base64.b64encode(b"blur").decode() in asked[-1][1])
     say["pdf"] = answer(unread=1)
@@ -456,10 +456,10 @@ def whole():
     check("до оплаты PDF не открывает", "Я читаю текст, ссылки и фото" in write(9, pdf=True) and not asked)
     text = write(9, AD)
     check("до оплаты вакансия проверяется, сравнения нет", text.startswith("🟢") and "договор" not in text.lower().replace("договор до выезда", "").replace("попросите договор", ""), text)
-    check("до оплаты под ответом есть кнопка для друга", bot.SHARE in [b["text"] for r in sent[-1]["reply_markup"]["inline_keyboard"] for b in r])
+    check("до оплаты под ответом есть кнопка для друга", bot.ru.SHARE in [b["text"] for r in sent[-1]["reply_markup"]["inline_keyboard"] for b in r])
     check("до оплаты хранится только разговор", [k for k in base if who in k and not k.startswith("sw:asks:")] == ["sw:talk:" + who], [k for k in base if who in k])
     check("до оплаты помнит разговор", write(9, "А какая там зарплата?") == say["chat"] and "2600 евро" in asked[-1][1])
-    check("до оплаты /forget говорит только о разговоре", write(9, "/forget") == bot.FORGOTTEN_TALK and "sw:talk:" + who not in base)
+    check("до оплаты /forget говорит только о разговоре", write(9, "/forget") == bot.ru.FORGOTTEN_TALK and "sw:talk:" + who not in base)
     write(9, bot.BTN_TJ)
     check("и на таджикском", write(9, "/forget") == tj.FORGOTTEN_TALK)
     down.append(1)
@@ -511,7 +511,7 @@ def whole():
     write(12, "А какая там зарплата?")
     check("после /forget не помнит", "2600 евро" not in asked[-1][1])
     down.append(1)
-    check("/forget без базы честно говорит", write(12, "/forget") == bot.NOT_FORGOTTEN)
+    check("/forget без базы честно говорит", write(12, "/forget") == bot.ru.NOT_FORGOTTEN)
     check("договор без базы не проверяется", write(12, pdf=True) == bot.PDF_ERRORS["bad"] and not asked)
     check("разговор без базы работает", write(12, "Что такое EPS?") == say["chat"])
     down.clear()
@@ -596,7 +596,7 @@ def whole():
     check("таджикские кнопки", "📤 Ба дӯст фиристодан" in str(sent[-1]["reply_markup"]))
     check("/forget на таджикском", write(30, "/forget") == tj.FORGOTTEN)
     # готовое сообщение фирме по кнопке
-    for chat, lang, words in ((31, "ru", bot), (32, "tj", tj)):
+    for chat, lang, words in ((31, "ru", bot.ru), (32, "tj", tj)):
         bot._lang[chat] = lang
         say["pdf"] = answer(other={"unpaid": [place()]})
         write(chat, pdf=True)

@@ -137,9 +137,9 @@ def cases(where):
     got = deliver(photo(n + 21, 1, "a"), photo(n + 21, 2, "no"))
     same("картинка без текста оценку не меняет", len(got) == 1 and "🟢" in got[0])
     got = deliver(photo(n + 22, 1, "down", None, caption=FIRST))
-    same("подпись есть, фото не прочиталось", len(got) == 1 and got[0].startswith(bot.ONLY_CAPTION) and "🟡" in got[0] and "🟢 Признаков" not in got[0])
+    same("подпись есть, фото не прочиталось", len(got) == 1 and got[0].startswith(bot.ru.ONLY_CAPTION) and "🟡" in got[0] and "🟢 Признаков" not in got[0])
     got = deliver(photo(n + 23, 1, "no", None, caption=FIRST))
-    same("подпись и картинка без текста", len(got) == 1 and "🟢" in got[0] and bot.ONLY_CAPTION not in got[0])
+    same("подпись и картинка без текста", len(got) == 1 and "🟢" in got[0] and bot.ru.ONLY_CAPTION not in got[0])
     got = deliver(photo(n + 24, 1, "a", None))
     same("следующая проверка снова обычная", len(got) == 1 and "🟢" in got[0])
     # сама проверка договора по фото - в test_contract.py, здесь вместо неё пометка
