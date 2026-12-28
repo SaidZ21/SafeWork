@@ -73,6 +73,12 @@ def copied(quotes, number):
     return bool(quotes and sign) and all(len(plain(q)) >= 12 and plain(q) in plain(sign[1]) for q in quotes)
 
 
+def clean(answer):
+    """Модель прямо ответила, что признаков обмана нет."""
+    lines = [x.strip(" *`|") for x in answer.splitlines() if x.strip()]
+    return bool(lines) and re.match(r"НЕТ\b", lines[0]) is not None and not re.search(r"\bДА\b", answer)
+
+
 def check(answer, ad):
     """Ответ на второй вопрос -> («ДА», номер, цитата), («НЕТ», вопрос, "") или None, если ответ не по формату."""
     line = next((x for x in answer.splitlines() if re.match(r"\W*(?:ДА|НЕТ)\b", x.strip(), re.I)), "")

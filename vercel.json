@@ -3,12 +3,12 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
-      "includeFiles": "{prompt.md,prompt_contract.md,prompt_proof.md,bot.py,check_registry.py,contacts.py,contract.py,language.py,links.py,personal.py,proof.py,rules.py,simple.py,stats.py,texts_ru.py,texts_tj.py,data/contacts.json,data/registry_ru.json,data/rules.json}"
+      "includeFiles": "{prompt.md,prompt_contract.md,prompt_proof.md,bot.py,check_registry.py,contacts.py,contract.py,language.py,links.py,minor.py,personal.py,proof.py,rules.py,simple.py,stats.py,texts_ru.py,texts_tj.py,data/contacts.json,data/registry_ru.json,data/rules.json}"
     },
     "api/refresh.py": {
       "regions": ["arn1"],
       "maxDuration": 300,
-      "includeFiles": "{prompt.md,prompt_contract.md,prompt_proof.md,bot.py,check_registry.py,contacts.py,contract.py,language.py,links.py,personal.py,proof.py,rules.py,simple.py,stats.py,texts_ru.py,texts_tj.py,data/contacts.json,data/registry_ru.json,data/rules.json}"
+      "includeFiles": "{prompt.md,prompt_contract.md,prompt_proof.md,bot.py,check_registry.py,contacts.py,contract.py,language.py,links.py,minor.py,personal.py,proof.py,rules.py,simple.py,stats.py,texts_ru.py,texts_tj.py,data/contacts.json,data/registry_ru.json,data/rules.json}"
     }
   },
   "rewrites": [

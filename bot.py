@@ -36,6 +36,7 @@ import check_registry as registry
 import contacts
 import contract
 import links
+import minor
 import proof
 import rules
 import simple
@@ -531,6 +532,7 @@ def free_mail(ad):
 
 _checked = {}
 _checked_lock = threading.Lock()
+CLEAN = "\nВТОРОЙ ВОПРОС | ЧИСТО"  # пометка к ответу: вопросы мелкие, и Gemini отдельно подтвердила, что признаков обмана нет
 ONE = "\nБЕЗ ВТОРОЙ ПРОВЕРКИ"  # пометка к ответу: «Нормально» сказала одна запасная модель, проверить её было некому
 
 
@@ -645,12 +647,19 @@ _turns = {}  # отпечаток объявления -> [замок, скол�
 
 def prove(ad, answer):
     """К ответу 🔴 добавляет доказательство: какими словами обман написан в объявлении. Если код сам нашёл опасную фразу, спрашивать незачем.
-    Когда второй вопрос остался без ответа, 🔴 не трогаем."""
-    if parse_answer(answer)[0] != "Подозрительно" or any(code != "вычет" for code, _ in simple.signs(ad)):
+    Тот же вопрос задаёт про 🟡, когда неясны только мелочи (minor.py): без обмана в тексте это 🟢 с советом. Когда второй вопрос остался без ответа, оценку не трогаем."""
+    verdict, reasons = parse_answer(answer)[:2]
+    small = verdict == "Проверить" and minor.only(ad, reasons)
+    if not small and (verdict != "Подозрительно" or any(code != "вычет" for code, _ in simple.signs(ad))):
         return answer
-    text = hide_personal(ad)
+    text, gemini = hide_personal(ad), with_spare([m for m in models() if is_gemini(m)])
+    if small and not gemini:
+        return answer
     try:
-        found = proof.check(ask_model(proof.question(text), with_spare([m for m in models() if is_gemini(m)]) or None, wait=15, temperature=0), text)
+        said = ask_model(proof.question(text), gemini or None, wait=15, temperature=0)
+        if small:
+            return answer + CLEAN if proof.clean(said) else answer
+        found = proof.check(said, text)
     except BotError as e:
         print(f"доказательство: {e}", file=sys.stderr)
         return answer
@@ -742,10 +751,14 @@ def decide(ad, answer, texts, site=None):
     calm = model != "Подозрительно"
     caught, found = contacts.accused(who, ad), danger(ad, texts) if calm else None
     unknown = calm and unconfirmed(agency, country, ad)
-    why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if model == "Нормально" and not caught else None
+    small = model == "Проверить" and CLEAN in answer and not shown and not caught and not found
+    why = not_green(ad, agency, country, rule, who, unknown, found, ONE in answer) if (model == "Нормально" or small) and not caught else None
+    if small:
+        small, why = not why, None  # есть другая причина для 🟡 - оставляем её вместе с вопросами модели
+        model = "Нормально" if small else model
     verdict = "Подозрительно" if caught else "Проверить" if why else model
     return SimpleNamespace(model=model, verdict=verdict, why=why, reasons=[r for r in reasons if not CODE.search(r)], codes=codes, agency=agency,
-                           country=country, rule=rule, who=who, caught=caught, danger=found, phrase=phrase(ad, model, shown, texts), unknown=unknown and not (caught and calm))
+                           country=country, rule=rule, who=who, caught=caught, danger=found, small=small, phrase=phrase(ad, model, shown, texts), unknown=unknown and not (caught and calm))
 
 
 def check_ad(ad, site=None):
@@ -781,6 +794,9 @@ def check_ad(ad, site=None):
     if verdict == "Нормально":  # советы «уточните…» - отдельно от того, что в объявлении понятно
         ask = [r for r in reasons if r.lower().startswith("уточн") and not ("зарплат" in r.lower() and PAY.search(ad))
                and (agency or not re.search("работодател|нанима|компани", r, re.I))]  # про это скажет сам совет
+        if d.small:
+            ask = [r.rstrip(" .?") + "?" for r in reasons if (agency or not re.search("работодател|нанима|компани|подпиш", r, re.I)) and not (papers and re.search("документ|граждан", r, re.I))]
+            reasons = ["Понятно, что за работа", "Названа обычная зарплата"]
         reasons = [r for r in reasons if not r.lower().startswith("уточн")]
     if reasons:
         blocks.append(SUBTITLES[verdict] + "\n" + "\n".join(map(item, reasons[:5])))
@@ -1317,6 +1333,10 @@ def check_ad_tj(ad, site=None):
         blocks += [found[0]] + ([tj.SUBTITLES[verdict] + "\n" + "\n".join("- " + x for x in more)] if more else [])
     elif codes is None:
         blocks.append(tj.PART_NOTE if unfinished else tj.ONE_NOTE)
+    elif d.small:
+        more = ([tj.SIGNS["КОРФАРМО"][1]] if agency and "КОРФАРМО" in codes else []) + ([tj.PROBLEM["fits"]] if not fit(ad, tj) else [])
+        blocks.append("\n".join([tj.SUBTITLES["Проверить"], *("- " + x for x in more)]) if more else "")
+        blocks = [b for b in blocks if b]
     elif verdict != "Нормально" and not alone:
         blocks.append(tj.SUBTITLES[verdict] + "\n" + "\n".join(
             "- " + (tj.PROBLEM.get(c) or tj.SIGNS[c][1]) for c in list(dict.fromkeys(codes))[:3] or ["ДИГАР"]))
