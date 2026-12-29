@@ -64,7 +64,7 @@ def text_of(row):
     if saved.exists():
         text = saved.read_text(encoding="utf-8")
     else:
-        import links
+        from safework import links
         try:
             text = links.read_link(row["ссылка"])
         except Exception as e:

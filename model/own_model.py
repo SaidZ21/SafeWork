@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
-from language import is_tajik  # noqa: E402
+from safework.language import is_tajik  # noqa: E402
 
 FOLDER = ROOT / "data"
 SOME, HIGH = 0.4, 0.8       # с какой оценки модель предупреждает и с какой почти уверена
