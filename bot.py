@@ -1094,7 +1094,7 @@ MAX_CONTRACT_PHOTOS, MAX_PHOTOS_SIZE = 10, 12_000_000  # больше 10 фот�
 PDF_PER_PERSON, PDF_PER_DAY = 5, 50    # договоров в сутки: запросы платные
 COMPARE_PER_PERSON, COMPARE_PER_DAY = 20, 200  # сравнений, когда вакансию прислали после договора
 # Вторая отвечает, если первая не справилась. Лёгкая gemini-3.5-flash-lite тут не подходит: 25.12.2026 она трижды не заметила плату посреднику
-CONTRACT_MODELS = ("google/gemini-3.7-flash", "google/gemini-3.6-flash")
+CONTRACT_MODELS = ("google/gemini-3.8-flash", "google/gemini-3.7-flash")  # 28.01.2027 Google отключит gemini-3.7-flash, до этого запасную надо заменить
 FOR_CONTRACT = {"provider": PRIVATE, "reasoning": {"effort": "low"}}
 CAREFULLY = {"reasoning": {"effort": "medium"}, "max_tokens": 10000}  # само чтение договора: 27.12.2026 с «low» модель пропускала туманные условия
 AGREE = "pdf:yes"  # кнопка, которой человек разрешает отправить договор на проверку
