@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import bot
+from safework import bot
 
 BAD, GOOD = "опасное", "понятное"
 ADS = [

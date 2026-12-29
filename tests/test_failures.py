@@ -16,11 +16,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "api")]
 for name in [n for n in os.environ if n.endswith(("KV_REST_API_URL", "REDIS_REST_URL"))]:
     del os.environ[name]
 os.environ.update(TELEGRAM_TOKEN="T", GEMINI_API_KEY="G", KV_REST_API_URL="https://db.example", KV_REST_API_TOKEN="t")
-import bot  # noqa: E402
+from safework import bot  # noqa: E402
 import index  # noqa: E402
-import links  # noqa: E402
-import simple  # noqa: E402
-import stats  # noqa: E402
+from safework import links  # noqa: E402
+from safework import simple  # noqa: E402
+from safework import stats  # noqa: E402
 
 AD = "Требуются сборщики мебели, зарплата 1500 евро в месяц, график 5/2. Жильё предоставляется. "
 FINE = "1 | Требуются сборщики мебели | Нормально | указан оклад; работа понятна\nАГЕНТСТВО | нет | нет\nКОДЫ | нет"
@@ -357,7 +357,7 @@ for code, bad_text, fine_text in (
     check(f"новый признак {code}", (code in dict(simple.signs(bad_text)), code in dict(simple.signs(fine_text))), (True, False))
 
 # второй вопрос: 🔴 держится только на словах из объявления
-import proof  # noqa: E402
+from safework import proof  # noqa: E402
 RED = "1 | Склад | Подозрительно | сомнительная вакансия\nАГЕНТСТВО | нет | DE\nКОДЫ | ПУЛ"
 SHOP = "Склад в Германии, 1900 евро в месяц, только для граждан Украины. Нашу помощь оплатите после приезда, 150 евро. Известная фирма, пишите на shop@gmail.com"
 for said, want in (("ДА | 1 | Нашу помощь оплатите после приезда, 150 евро", "🔴"), ("ДА | 1 | помощь оплатить после приезда 150 евро", "🔴"), ("ДА | 1 | переведите 300 евро на карту менеджера", "🟡"), ("НЕТ | Кто нанимает?", "🟡"),

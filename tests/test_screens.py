@@ -17,11 +17,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="first,second")
-import bot  # noqa: E402
-import check_registry as registry  # noqa: E402
-import links  # noqa: E402
-import simple  # noqa: E402
-import texts_tj as tj  # noqa: E402
+from safework import bot  # noqa: E402
+from safework import check_registry as registry  # noqa: E402
+from safework import links  # noqa: E402
+from safework import simple  # noqa: E402
+from safework import texts_tj as tj  # noqa: E402
 from phrases import PHRASES  # noqa: E402
 
 bad, count = [], 0
@@ -324,7 +324,7 @@ def second_chance():
         check("ОАЭ: копии нет, бот скачал сам", "🇦🇪" in text and "не отвечает" not in text, text)
         spare, day = bot.spare_copy, bot.stats.day
         bot.spare_copy = REAL_SPARE
-        name, bot.stats.day = json.loads((bot.HERE / "data" / "registry_ru.json").read_text(encoding="utf-8"))["rows"][0][0].split(" / ")[0], lambda shift=0: "2027-01-05"
+        name, bot.stats.day = json.loads((bot.DATA / "registry_ru.json").read_text(encoding="utf-8"))["rows"][0][0].split(" / ")[0], lambda shift=0: "2027-01-05"
         registers(RU=None)
         text = bot.registry_report(name, ["RU"])
         check("Россия: сайт не ответил, есть копия в проекте", "есть в официальном реестре России" in text and "искал по копии от 26.12.2026" in text, text)

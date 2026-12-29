@@ -10,8 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.update(TELEGRAM_TOKEN="T", GEMINI_API_KEY="G")
-import bot
-import contacts
+from safework import bot
+from safework import contacts
 
 JOB = "Сезонная работа на ферме в Великобритании, сбор ягод. 12,71 фунта в час, 40 часов в неделю, жильё 70 фунтов в неделю. "
 CASES = (  # (объявление, что должна сказать сверка, меняет ли она 🟢 на 🟡)

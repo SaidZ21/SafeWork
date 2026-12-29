@@ -12,8 +12,8 @@ for name in list(os.environ):
     if name.endswith(("REST_API_URL", "REDIS_REST_URL")):
         del os.environ[name]
 os.environ.update(TELEGRAM_TOKEN="test", OWNER_ID="1")
-import bot
-import stats
+from safework import bot
+from safework import stats
 
 people, numbers, sent, broken = defaultdict(set), defaultdict(lambda: defaultdict(int)), [], []
 values = {}

@@ -12,11 +12,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="m")
-import bot  # noqa: E402
-import links  # noqa: E402
-import minor  # noqa: E402
-import proof  # noqa: E402
-import simple  # noqa: E402
+from safework import bot  # noqa: E402
+from safework import links  # noqa: E402
+from safework import minor  # noqa: E402
+from safework import proof  # noqa: E402
+from safework import simple  # noqa: E402
 
 bad = []
 ASK = bot.ask_model
@@ -212,7 +212,7 @@ def photos():
     most = bot.upper({"model": paid, "messages": [{"role": "user", "content": "a"}], "max_tokens": bot.ANSWER})[0]
     check("цена не названа: так и записываем", bills, [(most, None)] * 2)
     check("длина ответа ограничена", seen[-1][1]["max_tokens"], bot.ANSWER)
-    file = {"model": bot.CONTRACT_MODELS[0], "max_tokens": bot.CAREFULLY["max_tokens"], "messages": [{"role": "system", "content": (bot.HERE / "prompt_contract.md").read_text(encoding="utf-8")},
+    file = {"model": bot.CONTRACT_MODELS[0], "max_tokens": bot.CAREFULLY["max_tokens"], "messages": [{"role": "system", "content": (bot.PROMPTS / "prompt_contract.md").read_text(encoding="utf-8")},
             {"role": "user", "content": [{"type": "file", "file": {}}, {"type": "text", "text": bot.READ_CONTRACT}]}]}
     check("под договор занимаем не больше, чем проверили заранее", 0.1 < bot.upper(file)[0] <= bot.MOST_CONTRACT, True)
     bot.post_json = lambda *a, **k: {"choices": [{"message": {"content": "1 | Склад | Нормально"}, "finish_reason": "length"}]}
@@ -607,8 +607,8 @@ FACTORY = "Упаковщик на завод, Польша, Познань. 28 
 
 def small():
     """Мелкие вопросы и фразы, похожие на опасные. Рядом с каждой честной фразой стоит похожая опасная."""
-    import proof
-    import simple
+    from safework import proof
+    from safework import simple
     ask = ["Кто работодатель?", "Какая ставка в час?"]
     for text, want in (
             (FACTORY, True), ("Бесплатная вакансия. " + FACTORY, True), ("Платная вакансия. " + FACTORY, False), ("Без языка, вакансия платна. " + FACTORY, False),

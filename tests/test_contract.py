@@ -17,10 +17,10 @@ for name in list(os.environ):
     if name.endswith(("REST_API_URL", "REDIS_REST_URL")):
         del os.environ[name]
 os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="spare", GEMINI_API_KEY="G", OWNER_ID="1")
-import bot  # noqa: E402
-import contract  # noqa: E402
-import stats  # noqa: E402
-import texts_tj as tj  # noqa: E402
+from safework import bot  # noqa: E402
+from safework import contract  # noqa: E402
+from safework import stats  # noqa: E402
+from safework import texts_tj as tj  # noqa: E402
 
 bad = []
 
@@ -106,7 +106,7 @@ def parsing():
               and words["codes"][code] in text and "«дословная цитата из договора» (" in text and (words["stop"] in text) == (code in contract.RED and code != "ВОЕННЫЙ"), text)
     text = contract.report(contract.parse(answer(МЕСТО="г. Екатеринбург, Россия")))
     check("сокращение остаётся с маленькой буквы, остальное с большой", "Место: г. Екатеринбург" in text and "Работа: Сварщик" in text, text)
-    rules = (bot.HERE / "prompt_contract.md").read_text(encoding="utf-8")
+    rules = (bot.PROMPTS / "prompt_contract.md").read_text(encoding="utf-8")
     check("каждое слово объяснено модели", all(f"\n- {code} — " in rules for code in contract.RED + contract.YELLOW))
     # закон показываем только к трудовому договору и только той страны, где человек будет работать
     for country, law in contract.WORDS["law"].items():
@@ -180,7 +180,7 @@ def places():
     check("личное в этих местах скрыто", "1234567" not in contract.report(contract.parse(answer(other={"access": [place(quote="паспорт № AB1234567 хранит фирма")]}), bot.hide_personal)))
     check("место попадает в разговор о договоре", "Сверхурочные" in contract.notes(contract.parse(answer(other={"unpaid": [place()]}))))
     check("условия из базы без этого поля тоже читаются", contract.notes({k: v for k, v in contract.parse(answer()).items() if k != "other"}))
-    rules = (bot.HERE / "prompt_contract.md").read_text(encoding="utf-8")
+    rules = (bot.PROMPTS / "prompt_contract.md").read_text(encoding="utf-8")
     check("каждая тема объяснена модели", all(f"\n- {t} — " in rules for t in contract.TOPICS) and contract.ASKS.keys() == set(contract.RED + contract.YELLOW) - {"ВОЕННЫЙ"})
 
 
@@ -454,7 +454,7 @@ def pages():
     check("страницы внутри сжатого блока", bot.count_pages(block) == 2, bot.count_pages(block))
     check("испорченный блок не мешает", bot.count_pages(block.replace(packed, b"zzz") + b" << /Type /Page >>") == 1)
     check("блок без конца", bot.count_pages(b"%PDF /Type /ObjStm stream abc") == 0)
-    samples = Path(__file__).resolve().parent.parent / "data" / "contracts"
+    samples = Path(__file__).resolve().parent.parent / "results" / "contracts"
     check("страницы в образцах", [bot.count_pages((samples / f"{n}.pdf").read_bytes()) for n in ("01", "02", "06", "20")] == [2, 1, 4, 3])
 
 

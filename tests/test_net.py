@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 for name in [n for n in os.environ if n.endswith(("KV_REST_API_URL", "REDIS_REST_URL"))]:
     del os.environ[name]
 os.environ.update(TELEGRAM_TOKEN="T", GEMINI_API_KEY="G")
-import bot  # noqa: E402
-import simple  # noqa: E402
+from safework import bot  # noqa: E402
+from safework import simple  # noqa: E402
 
 START = {"ru": "Склад, 2500 евро в месяц, график 5/2. ", "tj": "Кор дар анбор, маош 2500 евро. ", "en": "Warehouse job, 2500 euro per month. "}
 DANGER = {
