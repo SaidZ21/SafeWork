@@ -22,5 +22,5 @@ jobs:
           python-version: "3.12"
       - run: python tests/test_links.py
       - run: python tests/test_stats.py
-      - run: python bot.py --check
+      - run: python -m safework --check
       - run: python tests/test_bot.py
