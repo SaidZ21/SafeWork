@@ -70,13 +70,18 @@ def redis():
         with lock:
             for name, *a in commands:
                 if name == "EVAL" and a[0] == bot.stats.ALBUM_ADD:
-                    _, _, key, seen, number, item = a
+                    _, _, key, seen, albums, number, item = a
                     if number in data.setdefault(seen, set()):
                         out.append(0)
                         continue
                     data[seen].add(number)
                     data.setdefault(key, []).append(item)
+                    data.setdefault(albums, set()).add(key)
                     out.append(len(data[key]))
+                elif name == "SMEMBERS":
+                    out.append(list(data.get(a[0], ())))
+                elif name == "DEL":
+                    out.append(sum(data.pop(k, None) is not None for k in a))
                 elif name == "EVAL" and a[0] == bot.stats.ALBUM_TAKE:
                     out.append(data.pop(a[2], []))
                 elif name == "LLEN":
@@ -179,6 +184,11 @@ def cases(where):
     texts["long"] = "Теплица в Норвегии, работа, зарплата 5000 евро. " + " ".join(f"Условие {i * 7919} хорошее." for i in range(300))
     got = deliver(*[photo(n + 15, i, "long") for i in (1, 2, 3)])
     same("слишком много текста", len(got) == 1 and "проверил только начало" in got[0])
+    forget = threading.Timer(.25, bot.forget, (n + 18,))  # человек передумал, пока бот ждал остальные фото
+    forget.start()
+    same("после /forget собираемый альбом забыт", deliver(photo(n + 18, 1, "a"), photo(n + 18, 2, "b")), [])
+    forget.join()
+    same("следующий альбом после /forget проверяется", len(deliver(photo(n + 18, 3, "a", "h"), photo(n + 18, 4, "b", "h"))), 1)
     pdf = {"chat": {"id": n + 16, "type": "private"}, "media_group_id": "p", "document": {"file_id": "x", "mime_type": "application/pdf"}}
     same("договоры в PDF не склеиваются", bot.in_album(pdf), False)
 

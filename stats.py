@@ -122,10 +122,17 @@ def kept(chat_id):
 def forget(chat_id):
     """Удаляет всё, что помнится о разговоре. False, если база не ответила."""
     if not database():
+        with _albums_lock:
+            for key, (_, items) in _albums.items():
+                if key.startswith(f"sw:album:{fingerprint(chat_id)}:"):
+                    items.clear()
         return True
     try:
-        epoch = "sw:epoch:" + fingerprint(chat_id)
-        run([["INCR", epoch], ["EXPIRE", epoch, DAY], ["DEL", "sw:out:" + fingerprint(chat_id)] + names(chat_id)], timeout=5)
+        who = fingerprint(chat_id)
+        epoch, albums = "sw:epoch:" + who, "sw:albums:" + who
+        found = run([["INCR", epoch], ["EXPIRE", epoch, DAY], ["DEL", "sw:out:" + who] + names(chat_id), ["SMEMBERS", albums]], timeout=5)[-1]
+        if found:  # альбомы, которые бот собирает прямо сейчас
+            run([["DEL", *found, albums]], timeout=5)
         return True
     except Exception as e:
         print(f"память разговора: {e.__class__.__name__}", file=sys.stderr)
@@ -133,12 +140,13 @@ def forget(chat_id):
 
 
 def reserve(chat_id, message_id, what, per_person, per_day):
-    """Место для одного платного запроса, до самого запроса: ok, person, all, again (сообщение уже обрабатывается) или down.
-    what - pdf или compare, у них разные счётчики."""
+    """Место для одного платного запроса, до самого запроса: ok, person, all, again (по этому сообщению всё уже сделано),
+    busy (им занят другой сервер) или down. what - pdf или compare, у них разные счётчики."""
     who, today = fingerprint(chat_id), f"sw:{what}:{day()}"
     try:
-        if run([["SET", f"sw:{what}:{who}:{message_id}", "1", "NX", "EX", DAY]])[0] != "OK":
-            return "again"
+        first, state = run([["SET", f"sw:{what}:{who}:{message_id}", "busy", "NX", "EX", WORKS], ["GET", f"sw:{what}:{who}:{message_id}"]])
+        if first != "OK":
+            return "busy" if state in ("busy", None) else "again"
         mine = run([["INCR", f"{today}:{who}"], ["EXPIRE", f"{today}:{who}", DAY]])[0]
         if int(mine) > per_person and str(chat_id) != owner():
             return "person"  # такая попытка не занимает место в общем лимите
@@ -148,19 +156,33 @@ def reserve(chat_id, message_id, what, per_person, per_day):
         return "down"
 
 
+def settled(chat_id, message_id, what):
+    """Платная проверка закончилась. Если сервер упал раньше, отметки не будет, и повтор от Telegram сможет начать заново."""
+    try:
+        run([["SET", f"sw:{what}:{fingerprint(chat_id)}:{message_id}", "done", "EX", DAY]], timeout=3)
+    except Exception as e:
+        print(f"лимит {what}: {e.__class__.__name__}", file=sys.stderr)
+
+
 OUT = 3600  # сколько секунд хранится готовый, но не доставленный ответ
 
 
-def put_out(chat_id, message_id, parts, markup, waits, again=False):
+PUT_IF_SAME = """if (redis.call('GET', KEYS[1]) or '0') ~= ARGV[1] then return 0 end
+redis.call('HSET', KEYS[2], ARGV[2], ARGV[3])
+redis.call('EXPIRE', KEYS[2], ARGV[4])
+return 1"""
+
+
+def put_out(chat_id, epoch, message_id, parts, markup, waits, again=False):
     """Ответ готов, но Telegram его не принял. Отдадим позже, второй раз договор не проверяем. waits - Telegram сам это сообщение
     не повторит (альбом), поэтому ответ уйдёт вместе со следующим сообщением человека.
-    again - этот ответ уже посчитан."""
+    again - этот ответ уже посчитан. epoch - номер разговора из kept(): после /forget ничего не записывается."""
     if not database():
         return False
-    key = "sw:out:" + fingerprint(chat_id)
+    who = fingerprint(chat_id)
     try:
         saved = json.dumps([parts, markup, waits], ensure_ascii=False)
-        run([["HSET", key, str(message_id), saved], ["EXPIRE", key, OUT]] +
+        run([["EVAL", PUT_IF_SAME, "2", "sw:epoch:" + who, "sw:out:" + who, str(epoch), str(message_id), saved, str(OUT)]] +
             ([] if again else [["HINCRBY", "sw:total", "lost", 1], ["HINCRBY", "sw:day:" + day(), "lost", 1]]), timeout=3)
         return True
     except Exception as e:
@@ -209,6 +231,8 @@ ALBUM_ADD = """if redis.call('SADD', KEYS[2], ARGV[1]) == 0 then return 0 end
 redis.call('EXPIRE', KEYS[2], 3600)
 local n = redis.call('RPUSH', KEYS[1], ARGV[2])
 redis.call('EXPIRE', KEYS[1], 120)
+redis.call('SADD', KEYS[3], KEYS[1])
+redis.call('EXPIRE', KEYS[3], 120)
 return n"""
 ALBUM_TAKE = "local all = redis.call('LRANGE', KEYS[1], 0, -1) redis.call('DEL', KEYS[1]) return all"
 _albums, _albums_lock = {}, threading.Lock()  # то же самое в памяти, когда базы нет
@@ -226,7 +250,7 @@ def album_add(chat_id, group, item):
             items.append(item)
             return len(items)
     try:
-        return int(run([["EVAL", ALBUM_ADD, "2", key, key + ":seen", str(item["id"]), json.dumps(item, ensure_ascii=False)]])[0])
+        return int(run([["EVAL", ALBUM_ADD, "3", key, key + ":seen", "sw:albums:" + fingerprint(chat_id), str(item["id"]), json.dumps(item, ensure_ascii=False)]])[0])
     except Exception as e:
         print(f"альбом: {e.__class__.__name__}", file=sys.stderr)
         return None
@@ -306,6 +330,7 @@ def remember(key, answer, days, again=False):
 
 
 BUSY, DONE = 320, DAY  # сервер работает над сообщением не дольше 300 секунд
+WORKS = 300            # столько же держится место под платный запрос: меньше BUSY, чтобы повтор после падения сервера уже мог его занять
 
 
 def claim(update_id):

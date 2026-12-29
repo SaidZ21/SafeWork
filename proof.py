@@ -101,7 +101,7 @@ def check(answer, ad):
     quotes = [q.strip(" «»\"'“”") for part in parts[2:] for q in part.split("~")]
     real = [q for q in quotes if is_real(q, ad)]
     if not real and number == 9 and EASY.search(ad):  # модель повторила признак вместо цитаты, а сумму и «без опыта» код видит сам
-        real = [m[0].strip() for m in re.finditer(r"\d[\d .,]*(?:[-–—]\s*\d[\d .,]*)?(?:€|\$|евро|доллар\w*)", ad, re.I) if number_of(re.split("[-–—]", m[0])[-1]) >= RICH[9]][:1]
+        real = [m[0].strip() for m in re.finditer(r"\d[\d .,]{0,24}(?:[-–—]\s{0,3}\d[\d .,]{0,24})?(?:€|\$|евро|доллар\w*)", ad, re.I) if number_of(re.split("[-–—]", m[0])[-1]) >= RICH[9]][:1]
         quotes = real
     if not real and copied(quotes, number):
         return None  # вместо фразы из объявления модель повторила сам признак. Это не ответ, поэтому 🔴 остаётся
@@ -124,7 +124,7 @@ def check(answer, ad):
     if number == 9 and re.search(r"\bопыт\w*\s[^\n]{0,40}\bот\s+\d", ad, re.I) and not re.search(r"без\s+опыта|опыт\w*\s+(?:не\s|необяз)", ad, re.I):
         return "НЕТ", "", ""  # опыт требуют, значит, это не лёгкие деньги для новичка
     if number in RICH:
-        sums = [number_of(n) for n in re.findall(r"\d[\d .,]*(?=\s*(?:[-–—]|€|\$|евро|eur|usd|доллар))|(?<=[€$])\s?\d[\d .,]*", ad, re.I) if number_of(n)]
+        sums = [number_of(n) for n in re.findall(r"\d[\d .,]{0,24}(?=\s{0,3}(?:[-–—]|€|\$|евро|eur|usd|доллар))|(?<=[€$])\s?\d[\d .,]{0,24}", ad, re.I) if number_of(n)]
         if sums and max(s for s in sums if s < 100000 or s == min(sums)) < (5000 if number == 14 and US.search(ad) and re.search(r"\$|\bUSD\b|доллар", ad, re.I) else RICH[number]):
             return "НЕТ", "", ""
     shown = list(dict.fromkeys(exact(q, ad).replace("|", " ").strip(" .") for q in real[:2]))

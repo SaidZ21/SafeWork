@@ -288,6 +288,8 @@ def redis(commands, timeout=4):
             out.append(base[a[0]])
         elif name == "MGET":
             out.append([base.get(k) for k in a])
+        elif name == "SMEMBERS":
+            out.append([])
         elif name == "DEL":
             out.append(sum(base.pop(k, None) is not None for k in a))
         else:
@@ -542,6 +544,12 @@ def whole():
 
     write(13, pdf=True, number=500)
     check("повтор того же сообщения не оплачивается", write(13, pdf=True, number=500) is None and not asked)
+    key = f"sw:pdf:{stats.fingerprint(13)}:500"
+    check("после проверки сообщение закрыто на сутки", base[key] == "done", base[key])
+    base[key] = "1"  # отметка от прежней версии бота
+    check("старая отметка тоже значит, что договор проверен", write(13, pdf=True, number=500) is None and not bot._found.busy and not asked)
+    base[key] = "busy"  # проверять начал другой сервер
+    check("договор уже проверяет другой сервер: ждём и не платим", write(13, pdf=True, number=500) is None and bot._found.busy and not asked)
     for _ in range(4):
         write(13, pdf=True)
     everyone = base["sw:pdf:" + stats.day()]

@@ -536,6 +536,14 @@ CLEAN = "\nВТОРОЙ ВОПРОС | ЧИСТО"  # пометка к отве
 ONE = "\nБЕЗ ВТОРОЙ ПРОВЕРКИ"  # пометка к ответу: «Нормально» сказала одна запасная модель, проверить её было некому
 
 
+OURS = re.compile(rf"^[^\w\n]*(?:{proof.LINE}|{CLEAN.split()[0]} {CLEAN.split()[1]}|{ONE.strip()})[^\n]*\n?", re.M | re.I)
+
+
+def only_model(answer):
+    """Ответ модели без строк, похожих на наши пометки. Их ставит только код: объявление могло подсказать модели такую строку."""
+    return OURS.sub("", answer).strip()
+
+
 def partial():
     """Прочитано не всё объявление: зелёной оценки тогда быть не может, на пропущенном фото могли просить деньги."""
     return getattr(_found, "partial", False)
@@ -601,7 +609,7 @@ def ask_judges(prompt):
         gemini, spare = awake(gemini), awake(spare) or spare
     if gemini:
         try:
-            answer = ask_model(prompt, gemini, wait=15 if spare else 90, temperature=0)
+            answer = only_model(ask_model(prompt, gemini, wait=15 if spare else 90, temperature=0))
             parse_answer(answer)  # ответ не по формату - то же, что нет ответа: спросим запасные
             return answer, 10
         except BotError:
@@ -610,13 +618,13 @@ def ask_judges(prompt):
     found = []
     for m in spare:
         try:
-            answer = ask_model(prompt, [m], wait=15, temperature=0)
+            answer = only_model(ask_model(prompt, [m], wait=15, temperature=0))
             found.append((list(TITLES).index(parse_answer(answer)[0]), answer))
         except BotError:
             continue
         if len(found) == 2 or found[0][0] != list(TITLES).index("Нормально"):
             break
-    answer = min(found)[1] if found else ask_model(prompt, spare, wait=40, temperature=0)
+    answer = min(found)[1] if found else only_model(ask_model(prompt, spare, wait=40, temperature=0))
     if len(found) < 2 and parse_answer(answer)[0] == "Нормально":
         return answer + ONE, 0  # не запоминаем: в следующий раз объявление проверят заново
     return answer, 1
@@ -626,9 +634,9 @@ def judge(ad):
     """Ответ модели на объявление. Запрос один и тот же на обоих языках, случайность выключена,
     а повторно присланное объявление получает прежний ответ: иначе вердикт мог меняться от раза к разу.
     Ответ помнится в процессе и, если есть база, в ней: там отпечаток запроса и оценка, самого объявления нет.
-    В отпечаток входят и правила проверки, поэтому после их изменения старые ответы не используются."""
+    В отпечаток входят и правила проверки, поэтому после изменения любого из двух вопросов или кода, который читает ответы, старые оценки не используются."""
     prompt = build_prompt(ad, codes=True)
-    key = hashlib.sha256(" ".join(prompt.split()).encode()).hexdigest()
+    key = hashlib.sha256((" ".join(prompt.split()) + RULES).encode()).hexdigest()
     with _checked_lock:
         turn = _turns.setdefault(key, [threading.Lock(), 0])
         turn[1] += 1
@@ -642,6 +650,7 @@ def judge(ad):
                 _turns.pop(key, None)
 
 
+RULES = hashlib.sha256(b"".join((HERE / name).read_bytes() for name in ("prompt_proof.md", "proof.py", "minor.py", "simple.py"))).hexdigest()
 _turns = {}  # отпечаток объявления -> [замок, сколько человек ждут]
 
 
@@ -1180,15 +1189,24 @@ def compare(data, ad):
 
 
 def check_contract(read, errors, words, tajik, chat_id, message_id):
-    """Ответ на договор. read() читает из него условия. None - это сообщение уже обрабатывается, Telegram прислал его второй раз."""
+    """Ответ на договор. read() читает из него условия. None - на это сообщение отвечать не нужно: договор уже проверен
+    или его прямо сейчас проверяет другой сервер. Во втором случае _found.busy просит Telegram прислать сообщение ещё раз, вдруг тот сервер упал."""
     if stats.can_spend(MOST_CONTRACT) is False:
         return errors["all"]
     place = stats.reserve(chat_id, message_id, "pdf", PDF_PER_PERSON, PDF_PER_DAY)
-    if place == "again":
+    if place in ("again", "busy"):
+        _found.busy = place == "busy"
         return None
     if place != "ok":
         return errors[place if place in errors else "bad"]
     send(chat_id=chat_id, text=tj.PDF_WAIT if tajik else PDF_WAIT)
+    try:
+        return contract_answer(read, errors, words, chat_id, message_id)
+    finally:  # если сервер упадёт, сюда он не дойдёт, и повтор от Telegram проверит договор заново
+        stats.settled(chat_id, message_id, "pdf")
+
+
+def contract_answer(read, errors, words, chat_id, message_id):
     try:
         data = read()
     except PhotoError as e:
@@ -1251,6 +1269,7 @@ def with_contract(answer, chat_id, message_id, tajik):
     if not data or not stats.can_spend(MOST_COMPARE) or stats.reserve(chat_id, message_id, "compare", COMPARE_PER_PERSON, COMPARE_PER_DAY) != "ok":
         return answer
     done, found = compare(data, _found.ad)
+    stats.settled(chat_id, message_id, "compare")
     block = words["failed"] if not done else contract.compare_text(found, words) if found is not None else ""
     return answer + ("\n\n" + block if block else "")
 
@@ -1555,7 +1574,7 @@ def find_agency(name, tajik=False):
 JOB = re.compile(r"работ|ваканс|требу|ищет|ищем|набор|набира|приглаша|оклад|зарплат|график|смен[аы]|опыт"
                  r"|\bкоргар|\bмаош(?:и|аш)?\b|\bхобго[ҳх]|\bта[ҷч]риба|\bшартнома|\bре[ҷч]а"
                  r"|\bwork(?:ers?|ing)?\b|\bjobs?\b|\bvacanc|\bhiring\b|\bsalar|\bwages?\b|\bshifts?\b|\bexperience|\brequired\b|\bneeded\b|\baccommodation\b", re.I)
-PAY = re.compile(r"\d[\d .,]*\s*(евро|€|\$|£|usd|eur|gbp|доллар|dollar|фунт|pound|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|czk|kč|sek\b|dkk|aed|qar|дирхам|юан|cny|тыс|вон\b|won\b|krw)|[$€£]\s?\d", re.I)
+PAY = re.compile(r"\d[\d .,]{0,24}\s{0,3}(евро|€|\$|£|usd|eur|gbp|доллар|dollar|фунт|pound|zł|злот|pln|тенге|руб|₽|сомон|крон|nok|czk|kč|sek\b|dkk|aed|qar|дирхам|юан|cny|тыс|вон\b|won\b|krw)|[$€£]\s?\d", re.I)
 
 
 STORY = re.compile(r"\?|\b(я|мне|меня|мой|моя|мы|нам|нас|брат\w*|сестр\w*|муж\w*|прос[ия]т|требуют|отправил\w*|заплатил\w*|обману\w*"
@@ -1862,7 +1881,9 @@ def deliver(message, parts, markup, waits=None, again=False):
                 return True
             if wait:
                 time.sleep(wait)
-    stats.put_out(chat_id, message.get("message_id"), parts, markup, in_album(message), again)
+    before = known(chat_id)
+    if before is not None:  # без номера разговора писать нельзя: /forget мог всё удалить
+        stats.put_out(chat_id, before["epoch"], message.get("message_id"), parts, markup, in_album(message), again)
     return False
 
 
@@ -1874,10 +1895,11 @@ def handle(message, agreed=False):
     hidden = [e["url"] for e in message.get("entities") or message.get("caption_entities") or [] if e.get("type") == "text_link"]
     if len(hidden) == 1 and not links.LINK.search(text):  # ссылка спрятана под словом
         text += "\n" + hidden[0]
-    _found.country = _found.verdict = _found.ad = _found.avoid = _found.kept = _found.partial = _found.ask = _found.letter = _found.alone = None
+    _found.country = _found.verdict = _found.ad = _found.avoid = _found.kept = _found.partial = _found.ask = _found.letter = _found.alone = _found.busy = None
     _found.epoch = _epochs.get(chat_id, 0)
     if any(message.get(k) for k in ("document", "video", "audio", "voice", "video_note")) and not (find_pdf(message) and pdf_ready()):
         _found.partial = True  # главное могло быть в том, что бот не открывает
+    known(chat_id)  # номер разговора нужен с самого начала: по нему видно, что потом человек нажал /forget
     # на /forget старые ответы не отправляем: их сейчас удалят
     ready, older = stats.take_out(chat_id, message.get("message_id"), (message.get("text") or "").strip().lower().startswith("/forget"))
     for number, parts, buttons_then in older:
@@ -1885,21 +1907,19 @@ def handle(message, agreed=False):
     if ready:
         return deliver(message, *ready[1:], again=True)
     try:
-        if not text.startswith("/"):
-            known(chat_id)  # номер разговора нужен до проверки: по нему видно, что во время неё человек нажал /forget
         question = (message.get("reply_to_message") or {}).get("text", "")
         photo, pdf = find_photo(message), find_pdf(message) if pdf_ready() else None
         photos = [photo] if photo else []
         if in_album(message):
             album = collect_album(chat_id, message["media_group_id"], {"id": message.get("message_id", 0), "photo": photo, "text": hide_personal(text)})
-            if album is None:  # за весь альбом ответит его первое фото
+            if not album:  # за весь альбом ответит его первое фото. Пусто - пока альбом собирался, человек нажал /forget
                 return
             photos = [item["photo"] for item in album if item["photo"]]
             text = "\n".join(text if item["id"] == message.get("message_id", 0) else item["text"] for item in album if item["text"])
         answer, markup = reply_to_contract(pdf, text, chat_id, message.get("message_id"), agreed) if pdf else reply_to_photos(photos, text, chat_id, message.get("message_id")) if photos else reply_to(text, chat_id, question) if text else \
             ("Я читаю текст, ссылки и фото. Пришлите объявление одним из этих способов.\n\n" + tj.ONLY_TEXT, MAIN)
         if answer is None:
-            return
+            return False if _found.busy else None
         if _found.ad:
             answer = with_contract(answer, chat_id, message.get("message_id"), markup == MAIN_TJ)
         if text and not photos and not pdf and any(message.get(k) for k in ("document", "video", "audio", "animation", "voice")):

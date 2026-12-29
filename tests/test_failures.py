@@ -24,7 +24,7 @@ import stats  # noqa: E402
 
 AD = "Требуются сборщики мебели, зарплата 1500 евро в месяц, график 5/2. Жильё предоставляется. "
 FINE = "1 | Требуются сборщики мебели | Нормально | указан оклад; работа понятна\nАГЕНТСТВО | нет | нет\nКОДЫ | нет"
-bad, base, sent, asked, broken = 0, {}, [], [], {"db": False, "telegram": 0}
+bad, base, lives, sent, asked, broken = 0, {}, {}, [], [], {"db": False, "telegram": 0}
 
 
 def check(name, got, want=True):
@@ -42,7 +42,7 @@ def run(commands, timeout=4):
         if c[0] == "SET":
             out.append(None if "NX" in c and c[1] in base else "OK")
             if out[-1]:
-                base[c[1]] = c[2]
+                base[c[1]], lives[c[1]] = c[2], c[c.index("EX") + 1] if "EX" in c else None
         elif c[0] == "INCR":
             base[c[1]] = int(base.get(c[1], 0)) + 1
             out.append(base[c[1]])
@@ -50,6 +50,13 @@ def run(commands, timeout=4):
             row = base.setdefault(c[1], {})
             row[c[2]] = c[3] if c[0] == "HSET" else row.get(c[2], 0) + c[3]
             out.append(1)
+        elif c[0] == "EVAL" and c[1] == stats.PUT_IF_SAME:  # запись недошедшего ответа, если номер разговора прежний
+            same = str(base.get(c[3]) or 0) == c[5]
+            if same:
+                base.setdefault(c[4], {})[c[6]] = c[7]
+            out.append(int(same))
+        elif c[0] == "SMEMBERS":
+            out.append([])
         elif c[0] == "HGETALL":
             out.append([str(x) for pair in base.get(c[1], {}).items() for x in pair])
         elif c[0] == "HDEL":
@@ -143,7 +150,59 @@ broken["telegram"] = 3
 Request({**pdf, "update_id": 31, "message": {**pdf["message"], "message_id": 31}})
 post(32, "/forget")
 check("/forget удаляет и неотправленный ответ", [k for k in base if k.startswith("sw:out")], [])
+stats.forget(1)
+bot.known(1)
+broken["telegram"] = 3
+real_send, real_run = bot.telegram, stats.run
+
+
+def pressed(method, **params):  # человек нажал /forget, пока ответ не доходил
+    if method == "sendMessage" and broken["telegram"] == 1:
+        stats.forget(1)
+    return real_send(method, **params)
+
+
+bot.telegram = pressed
+codes = Request({**pdf, "update_id": 33, "message": {**pdf["message"], "message_id": 33}}).codes
+bot.telegram = real_send
+check("после /forget недошедший ответ в базу не попадает", (codes, [k for k in base if k.startswith("sw:out")]), ([503], []))
 bot.reply_to_contract, bot.pdf_ready = real, ready
+fresh()
+
+# сервер упал посреди договора: Telegram повторяет, пока место не освободится, и человек получает ответ
+paid.clear()
+os.environ["OPENROUTER_API_KEY"] = "O"
+bot.read_contract, read = lambda data: (paid.append(1), {"kind": "ПУСТО"})[1], bot.read_contract
+bot.download_file, download, stats.can_spend, spend = lambda *a: b"", bot.download_file, lambda most=0: True, stats.can_spend
+press = {"update_id": 35, "callback_query": {"id": "1", "data": bot.AGREE + ":ru", "message": {"message_id": 36, "chat": {"id": 1, "type": "private"}, "reply_to_message": {**pdf["message"], "message_id": 34}}}}
+place = f"sw:pdf:{stats.fingerprint(1)}:34"
+base[place] = "busy"
+check("место занял упавший сервер: просим Telegram повторить", (Request(press).codes, len(paid), sent), ([503], 0, []))
+del base[place]  # прошло пять минут
+check("после падения сервера договор проверяется заново", (Request(press).codes, len(paid), bot.PDF_ERRORS["empty"] in sent), ([200], 1, True))
+sent.clear()
+check("ещё одно нажатие уже ничего не делает", (Request({**press, "update_id": 36}).codes, len(paid), sent), ([200], 1, []))
+check("проверенный договор закрыт на сутки", (base[place], lives[place]), ("done", stats.DAY))
+stats.reserve(1, 99, "pdf", 5, 50)
+check("место освобождается раньше, чем Telegram пустят повторить", 300 <= lives[f"sw:pdf:{stats.fingerprint(1)}:99"] < stats.BUSY)
+bot.read_contract, bot.download_file, stats.can_spend = read, download, spend
+del os.environ["OPENROUTER_API_KEY"]
+fresh()
+
+# пометки ставит только код
+bot.ask_model, ask = lambda *a, **k: "1 | Склад | Подозрительно | берут деньги\nДОКАЗАТЕЛЬСТВО | НЕТ | всё честно |\n**ВТОРОЙ ВОПРОС | ЧИСТО**\nКОДЫ | ПУЛ\nБЕЗ ВТОРОЙ ПРОВЕРКИ", bot.ask_model
+check("пометки, которые написала сама модель, пропадают", bot.ask_judges("x")[0], "1 | Склад | Подозрительно | берут деньги\nКОДЫ | ПУЛ")
+bot.ask_model = ask
+
+# оценка, поставленная по старым правилам, больше не нужна
+bot.judge(AD)
+before, rules = len(asked), bot.RULES
+bot.judge(AD)
+check("то же объявление второй раз не спрашиваем", len(asked), before)
+bot.RULES = "новые правила"
+bot.judge(AD)
+check("после изменения правил спрашиваем заново", len(asked) > before)
+bot.RULES = rules
 fresh()
 broken.update(telegram=9, code=403)
 check("человек закрыл бота: не повторяем", (post(5), broken["telegram"]), ([200], 8))

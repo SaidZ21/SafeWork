@@ -15,6 +15,8 @@ os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="m")
 import bot  # noqa: E402
 import links  # noqa: E402
 import minor  # noqa: E402
+import proof  # noqa: E402
+import simple  # noqa: E402
 
 bad = []
 ASK = bot.ask_model
@@ -667,6 +669,17 @@ def review():
         check(f"слишком много и для мастера: {text}", bot.proof.check(f"ДА | 14 | {text.split('. ')[1]}", text)[0], verdict)
 
 
+def fast():
+    """Длинный ряд разных цифр не должен занимать бота: раньше такая страница проверялась десятки секунд."""
+    line = "Требуются упаковщики на склад в Польшу, жильё от работодателя. "
+    for name, one in (("через пробел", lambda i: f"{i * 7919 % 97} "), ("подряд", lambda i: str(i * i * 7919 % 1009)), ("через точку", lambda i: f"{i * 7919 % 997}.")):
+        text = simple.squeeze((line + "".join(one(i) for i in range(1, 6000)))[:7000])
+        began = time.time()
+        minor.pay_named(text), minor.unclear_period(text), minor.usual_salary(text), bot.looks_like_ad(text), proof.check(f"ДА | 14 | «{line[:40]}»", text)
+        check(f"длинный ряд цифр {name}: быстро", time.time() - began < 3, True)
+    check("обычная сумма находится как раньше", [m[0] for m in minor.MONEY.finditer("Ставка 1 500 - 2 000,50 евро, €3 200")], ["1 500 - 2 000,50 евро", "€3 200"])
+
+
 def main():
     for s in ("30 000 - 50 000 руб", "3 000 000 вон", "2 500 000 - 3 000 000 вон", "150000000 сум", "с 08-00 до 17-30", "график 7-00 20-00"):
         check(f"не телефон: {s}", bot.hide_personal(s), s)
@@ -716,6 +729,7 @@ def main():
     review()
     photos()
     english()
+    fast()
     print(f"\nСбоев: {len(bad)}")
     return not bad
 
