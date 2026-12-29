@@ -1,6 +1,6 @@
 """Проверяет бота на новых объявлениях: читает каждое по ссылке и спрашивает ту же модель, что отвечает в боте.
 
-Запуск (нужен GEMINI_API_KEY в окружении или в .env):
+Запуск (нужен GEMINI_PAID_KEY в окружении или в .env):
     python results/evaluate_links.py results/labels/labels_new.csv results/answers/bot_answers_new.txt
     python results/evaluate.py results/labels/labels_new.csv results/answers/bot_answers_new.txt
 

@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parent / "api")]
 for name in [n for n in os.environ if n.endswith(("KV_REST_API_URL", "REDIS_REST_URL"))]:
     del os.environ[name]
-os.environ.update(TELEGRAM_TOKEN="T", GEMINI_API_KEY="G")
+os.environ.update(TELEGRAM_TOKEN="T", GEMINI_PAID_KEY="G")
 from safework import bot
 import index
 

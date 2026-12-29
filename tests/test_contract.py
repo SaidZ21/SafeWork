@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 for name in list(os.environ):
     if name.endswith(("REST_API_URL", "REDIS_REST_URL")):
         del os.environ[name]
-os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="spare", GEMINI_API_KEY="G", OWNER_ID="1")
+os.environ.update(TELEGRAM_TOKEN="T", LLM_API_KEY="K", LLM_MODEL="spare", GEMINI_PAID_KEY="G", OWNER_ID="1")
 from safework import bot  # noqa: E402
 from safework import contract  # noqa: E402
 from safework import stats  # noqa: E402

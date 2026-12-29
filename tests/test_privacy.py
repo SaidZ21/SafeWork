@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 for name in [n for n in os.environ if n.endswith(("KV_REST_API_URL", "REDIS_REST_URL"))]:
     del os.environ[name]
-os.environ.update(TELEGRAM_TOKEN="T", GEMINI_API_KEY="G")
+os.environ.update(TELEGRAM_TOKEN="T", GEMINI_PAID_KEY="G")
 from safework import bot  # noqa: E402
 
 SECRET = """Паспорт РТ A12345678

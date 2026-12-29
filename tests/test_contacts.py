@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-os.environ.update(TELEGRAM_TOKEN="T", GEMINI_API_KEY="G")
+os.environ.update(TELEGRAM_TOKEN="T", GEMINI_PAID_KEY="G")
 from safework import bot
 from safework import contacts
 

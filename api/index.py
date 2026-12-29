@@ -1,6 +1,6 @@
 """Бот на бесплатном сервере Vercel: Telegram сам присылает сюда каждое сообщение.
 
-Нужны переменные окружения TELEGRAM_TOKEN и LLM_API_KEY (Groq), по желанию GEMINI_API_KEY.
+Нужны переменные окружения TELEGRAM_TOKEN и LLM_API_KEY (Groq), по желанию OPENROUTER_API_KEY для Gemini.
 После развёртывания один раз открыть главную страницу сайта: она подключит бота к Telegram.
 """
 import hashlib

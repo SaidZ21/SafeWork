@@ -153,7 +153,7 @@ class LimitError(BotError):
 
 
 OPENROUTER = "https://openrouter.ai/api/v1"
-# куда OpenRouter отправляет запрос. Вакансии - туда же, где бесплатный Gemini, поэтому и ответы такие же.
+# куда OpenRouter отправляет запрос. Вакансии - в Google AI Studio на платный тариф, где на текстах не учатся.
 # Договоры - на серверы Google Vertex: тексты там не хранятся и не идут на обучение, оставить могут только запрос, который похож на злоупотребление
 OPEN, PRIVATE = {"only": ["google-ai-studio"], "data_collection": "deny"}, {"only": ["google-vertex"], "zdr": True}
 
@@ -165,14 +165,15 @@ def paid_gemini():
 
 
 def models():
-    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым бесплатный Gemini, потом он же за деньги, Cloudflare и остальные,
-    если заданы их ключи.
+    """Кого спрашивать по порядку: (адрес, ключ, модель). Первым платный Gemini, потом Cloudflare и остальные, если заданы их ключи.
+    Бесплатного Gemini здесь нет: на том тарифе Google учится на присланном и просит не отправлять личные данные.
+    GEMINI_PAID_KEY - ключ Google AI Studio с включённой оплатой, если OpenRouter не нужен.
 
     Выбрана лёгкая модель: 22.12.2026 она отвечала за секунду, а gemini-3.8-flash был перегружен.
     """
     out = []
-    if os.environ.get("GEMINI_API_KEY"):
-        out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_API_KEY"].strip(),
+    if os.environ.get("GEMINI_PAID_KEY"):
+        out.append(("https://generativelanguage.googleapis.com/v1beta/openai", os.environ["GEMINI_PAID_KEY"].strip(),
                     os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"))
     out += paid_gemini()
     if os.environ.get("CLOUDFLARE_API_TOKEN") and os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
@@ -191,7 +192,7 @@ def is_gemini(m):
 
 
 def with_spare(queue):
-    """После бесплатной модели Gemini добавляет вторую: у неё отдельный лимит."""
+    """К модели Gemini с ключом Google добавляет вторую: у неё отдельный лимит."""
     return [x for m in queue for x in ([m, (m[0], m[1], "gemini-3.5-flash")] if "googleapis" in m[0] else [m])]
 
 

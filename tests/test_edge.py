@@ -93,7 +93,7 @@ def private():
 
 def photos():
     """Весь путь фото: скачать из Telegram, прочитать, оценить. Telegram и модель подставные."""
-    os.environ["GEMINI_API_KEY"] = "G"
+    os.environ["GEMINI_PAID_KEY"] = "G"
     size, seen, sent, reply = [1000], [], [], {}
     ad = "1 | Склад в Польше | Подозрительно | предоплата за визу\nАГЕНТСТВО | нет | нет\nКОДЫ | ПУЛ"
 
@@ -185,9 +185,15 @@ def photos():
     bot.post_json = real_post
     os.environ.update(CLOUDFLARE_API_TOKEN="C", CLOUDFLARE_ACCOUNT_ID="1")
     check("Cloudflare второй", bot.models()[1][2], "@cf/google/gemma-4-26b-a4b-it")
-    # платный Gemini через OpenRouter: после бесплатного и раньше чужих моделей
+    # платный Gemini через OpenRouter: после ключа Google и раньше чужих моделей
     os.environ["OPENROUTER_API_KEY"] = " O "
     paid = "google/gemini-3.5-flash-lite"
+    key, os.environ["GEMINI_API_KEY"] = os.environ.pop("GEMINI_PAID_KEY"), "бесплатный"
+    order = bot.models()
+    check("бесплатный Gemini не спрашиваем, даже если его ключ остался на сервере", (order[0], any("googleapis" in m[0] or m[1] == "бесплатный" for m in order)),
+          ((bot.OPENROUTER, "O", paid), False))
+    os.environ["GEMINI_PAID_KEY"] = key
+    del os.environ["GEMINI_API_KEY"]
     check("платный Gemini второй", bot.models()[1], (bot.OPENROUTER, "O", paid))
     seen = []
 
@@ -201,8 +207,8 @@ def photos():
     bot.ask_model, real_post, bot.post_json = ASK, bot.post_json, only_paid
     bills, real_money = [], (bot.stats.take, bot.stats.settle)
     bot.stats.take, bot.stats.settle = lambda most: ("k", most), lambda taken, cost: bills.append((taken[1], cost))
-    check("бесплатный лимит кончился: отвечает платный, помним 10 дней", bot.ask_judges("a")[1], 10)
-    check("бесплатные спрошены первыми", [p["model"] for _, p, _ in seen], ["gemini-3.5-flash-lite", "gemini-3.5-flash", paid])
+    check("лимит ключа Google кончился: отвечает OpenRouter, помним 10 дней", bot.ask_judges("a")[1], 10)
+    check("модели с ключом Google спрошены первыми", [p["model"] for _, p, _ in seen], ["gemini-3.5-flash-lite", "gemini-3.5-flash", paid])
     check("адрес, ключ и сервер платного", (seen[2][0], seen[2][2], seen[2][1]["provider"], seen[2][1]["temperature"]),
           (bot.OPENROUTER + "/chat/completions", {"Authorization": "Bearer O"}, bot.OPEN, 0))
     check("лишнее другим не уходит", ["provider" in p for _, p, _ in seen], [False, False, True])

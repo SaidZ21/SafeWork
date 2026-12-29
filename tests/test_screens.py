@@ -722,7 +722,7 @@ GOOD = "1 | Склад | Подозрительно | паспорт остаё�
 def models():
     """Модель ответила пусто, не по формату или лишнее."""
     bot.stats.recall, bot.stats.remember = lambda key: (None, 0), lambda key, answer, *a, **k: answer
-    os.environ["GEMINI_API_KEY"] = "G"
+    os.environ["GEMINI_PAID_KEY"] = "G"
     for n, broken in enumerate((None, "", "Не могу помочь", "1 | Склад", "КОДЫ | ПУЛ", {"ошибка": 1})):
         bot.post_json = lambda url, payload, *a, broken=broken, **k: \
             {"choices": [{"message": {"content": broken}}]} if "gemini" in payload["model"] else {"choices": [{"message": {"content": GOOD}}]}
@@ -730,7 +730,7 @@ def models():
         for lang in ("ru", "tj"):
             p = say(f"{lang} Gemini ответил {broken!r}", text=f"{AD[lang]}, {n} смены")
             check(f"{lang} Gemini ответил {broken!r}: спросили запасную", p["text"].startswith("🔴"), p["text"][:80])
-    del os.environ["GEMINI_API_KEY"]
+    del os.environ["GEMINI_PAID_KEY"]
     bot.judge = lambda ad: GOOD
     registers()
     chat = "привет, расскажи про работу"
