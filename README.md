@@ -174,9 +174,9 @@ https://github.com/user-attachments/assets/4b5a3799-cd0d-45ca-a2d9-9ea32f5edc8e
 1. Бот достаёт текст из сообщения, ссылки или фото.
 2. Старается скрыть в тексте телефоны, почту, домашний адрес, номера карт и паспортов.
 3. Языковая модель оценивает объявление по [правилам проекта](prompt.md) и называет причины.
-4. Если указано агентство, [скрипт](check_registry.py) ищет его в реестре.
+4. Если указано агентство, [скрипт](safework/check_registry.py) ищет его в реестре.
 5. Код сверяет объявление с [правилами стран](data/rules.json) и смотрит, какие документы нужны для этой работы.
-6. Почту, сайты и аккаунты Telegram код [сверяет](contacts.py) с адресами настоящих фирм.
+6. Почту, сайты и аккаунты Telegram код [сверяет](safework/contacts.py) с адресами настоящих фирм.
 7. Бот отвечает на русском или таджикском.
 
 > [!IMPORTANT]
@@ -190,7 +190,7 @@ https://github.com/user-attachments/assets/4b5a3799-cd0d-45ca-a2d9-9ea32f5edc8e
 git clone https://github.com/SaidZ21/SafeWork.git
 cd SafeWork
 cp .env.example .env     # впишите токен бота и ключ модели
-python bot.py
+python -m safework
 ```
 
 [Настройки, модели, хранение данных и тесты](docs/technical.md)
@@ -202,12 +202,13 @@ python bot.py
 | Файл | Что это |
 | --- | --- |
 | [`prompt.md`](prompt.md) | Правила, по которым модель оценивает объявления |
-| [`bot.py`](bot.py) | Telegram-бот |
-| [`check_registry.py`](check_registry.py) | Поиск агентства в официальных реестрах |
-| [`contacts.py`](contacts.py) и [`data/contacts.json`](data/contacts.json) | Сверка контактов с адресами настоящих фирм |
-| [`prompt_contract.md`](prompt_contract.md) и [`contract.py`](contract.py) | Правила и код проверки договоров |
-| [`data/`](data/) | Объявления, разметка и ответы бота |
-| [`results/`](results/) | Прошлые версии промпта, скрипты подсчёта и результаты |
+| [`safework/bot.py`](safework/bot.py) | Telegram-бот |
+| [`safework/check_registry.py`](safework/check_registry.py) | Поиск агентства в официальных реестрах |
+| [`safework/contacts.py`](safework/contacts.py) и [`data/contacts.json`](data/contacts.json) | Сверка контактов с адресами настоящих фирм |
+| [`prompts/prompt_contract.md`](prompts/prompt_contract.md) и [`safework/contract.py`](safework/contract.py) | Правила и код проверки договоров |
+| [`data/`](data/) | Реестр, правила стран и адреса фирм, с которыми сверяется бот |
+| [`results/`](results/) | Проверки бота, разметка, ответы, договоры-примеры и скрипты подсчёта |
+| [`prompts/`](prompts/) | Правила для договоров и прошлые версии промпта |
 | [`tests/`](tests/) | Автоматические тесты |
 | [`model/`](model/) | Своя модель, её учёба и журнал результатов |
 
