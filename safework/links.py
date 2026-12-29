@@ -17,7 +17,7 @@ import time
 import zlib
 from urllib.parse import quote, urljoin, urlsplit
 
-import simple
+from . import simple
 
 LINK = re.compile(r"(?:https?://|www\.|(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,6}/)[^\s<>«»\"]+", re.I)
 PROMO = re.compile(r"hh\.\w+/mobile|apps\.apple\.com|play\.google\.com|^asp\.net/|^\w+\.js/", re.I)  # реклама приложения и названия программ

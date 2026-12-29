@@ -8,9 +8,9 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
-import simple
+from . import simple
 
-RULES = json.loads((Path(__file__).parent / "data" / "rules.json").read_text(encoding="utf-8"))
+RULES = json.loads((Path(__file__).resolve().parent.parent / "data" / "rules.json").read_text(encoding="utf-8"))
 for r in RULES:
     for key in ("words", "also", "unless"):
         r[key] = re.compile(r[key], re.I) if r.get(key) else None

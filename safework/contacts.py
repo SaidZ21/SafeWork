@@ -10,9 +10,9 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
-import simple
+from . import simple
 
-BOOK = json.loads((Path(__file__).parent / "data" / "contacts.json").read_text(encoding="utf-8"))
+BOOK = json.loads((Path(__file__).resolve().parent.parent / "data" / "contacts.json").read_text(encoding="utf-8"))
 for f in BOOK["firms"]:
     f["words"] = re.compile(f["words"], re.I)
 

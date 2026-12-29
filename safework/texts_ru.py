@@ -1,9 +1,9 @@
 """Тексты бота на русском, названия стран и промпты разговора. Таджикские тексты лежат в texts_tj.py."""
 import re
 
-import check_registry as registry
-import contract
-import texts_tj as tj
+from . import check_registry as registry
+from . import contract
+from . import texts_tj as tj
 
 # справки по странам: в Telegram строки переносятся сами
 COUNTRY_INFO = {c: re.sub(r"\n  +", " ", t) for c, t in registry.INFO.items()}

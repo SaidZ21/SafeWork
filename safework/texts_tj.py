@@ -6,7 +6,7 @@
 Исправлять тексты можно прямо в этом файле.
 """
 
-from check_registry import CHECKED, CHECKED_LATER, SOURCE
+from .check_registry import CHECKED, CHECKED_LATER, SOURCE
 
 SOURCE_TJ = {"KR": "https://www.eps.go.kr, https://asiaplus.news ва рӯйхати агентиҳо https://www.data.go.kr/data/15068777/fileData.do",
              "RU": "қонуни 115-ФЗ, моддаи 13.3, ва https://онлайнинспекция.рф/reminder/243", "PL": "қонун дар бораи бозори меҳнат аз 20.03.2025, моддаи 321",

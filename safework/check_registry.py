@@ -21,10 +21,10 @@
   TJ Таджикистан, CN Китай
 
 Примеры:
-  python check_registry.py "Olden Job"                # все автоматические реестры
-  python check_registry.py "R2A Bemanning" --country NO
-  python check_registry.py --info KR                  # правила проверки для Кореи
-  python check_registry.py --info all
+  python -m safework.check_registry "Olden Job"                # все автоматические реестры
+  python -m safework.check_registry "R2A Bemanning" --country NO
+  python -m safework.check_registry --info KR                  # правила проверки для Кореи
+  python -m safework.check_registry --info all
 """
 import argparse
 import csv

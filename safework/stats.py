@@ -48,7 +48,7 @@ def owner():
 
 
 def run(commands, timeout=4):
-    import bot
+    from . import bot
     url, token = database()
     rows = bot.post_json(url + "/pipeline", commands, {"Authorization": "Bearer " + token},
                          timeout=timeout, what="счётчик", retry=False)
@@ -460,7 +460,7 @@ def settle(taken, cost):
 
 def money():
     """Расходы на платный Gemini для владельца. Пустая строка, если ключа OpenRouter нет."""
-    import bot
+    from . import bot
     for address, key, _ in bot.paid_gemini():
         lines = ["ПЛАТНЫЙ GEMINI"]
         try:
@@ -492,7 +492,7 @@ def report(chat_id):
                 f"🔴 {n.get('red', 0)}  🟡 {n.get('yellow', 0)}  🟢 {n.get('green', 0)}\nПо ссылке: {n.get('link', 0)}\n"
                 f"Договоров: {n.get('contract', 0)}\n"
                 f"👍 {n.get('up', 0)}  👎 {n.get('down', 0)}" + (f"\nОтветов, которые Telegram не принял сразу: {n['lost']}" if n.get("lost") else ""))
-    import bot
+    from . import bot
     names = bot.registry.AUTO
     marks = run([["MGET"] + [f"sw:reg:{c}:{end}" for c in names for end in ("day", "down")]], timeout=5)[0]
     registries = []

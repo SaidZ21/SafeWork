@@ -3,9 +3,9 @@
 import re
 from pathlib import Path
 
-import simple
+from . import simple
 
-PROMPT = Path(__file__).resolve().parent / "prompt_proof.md"
+PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "prompt_proof.md"
 LINE = "ДОКАЗАТЕЛЬСТВО"
 SIGNS = {  # номер в prompt_proof.md -> (что увидит человек, метка для таджикского ответа)
     1: ("Просят деньги за работу или оформление", "ПУЛ"),

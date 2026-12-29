@@ -9,8 +9,8 @@
 
 Запуск (нужен только Python 3.9+, библиотеки ставить не надо):
   1. Скопировать .env.example в .env и вписать токен бота и ключ языковой модели.
-  2. python bot.py --check     - проверить настройки
-  3. python bot.py             - запустить бота (остановить: Ctrl+C)
+  2. python -m safework --check - проверить настройки
+  3. python -m safework         - запустить бота (остановить: Ctrl+C)
 
 Тексты объявлений бот на диск не пишет, разговор помнит до часа. Если есть база Redis, разговор до часа, а последняя
 вакансия до 7 дней лежат в ней. Телефоны, почта, номера карт и паспортов скрываются до отправки текста модели.
@@ -32,27 +32,29 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
-import check_registry as registry
-import contacts
-import contract
-import links
-import minor
-import proof
-import rules
-import simple
-import stats
-import texts_ru as ru
-import texts_tj as tj
-from language import is_tajik
-from personal import hide_personal
-from texts_ru import (
+from . import check_registry as registry
+from . import contacts
+from . import contract
+from . import links
+from . import minor
+from . import proof
+from . import rules
+from . import simple
+from . import stats
+from . import texts_ru as ru
+from . import texts_tj as tj
+from .language import is_tajik
+from .personal import hide_personal
+from .texts_ru import (
     ABOUT_CONTRACT, ADDED, ADVICE, ADVICE_NOBODY, ADVICE_STOP, ASK_AGENCY, BEFORE, BOLD, BTN_AGENCY, BTN_BACK, BTN_CHECK, BTN_COUNTRY, BTN_RU, BTN_TJ,
     CHAT, CHAT_TJ, CODE_BY_NAME_TJ, CONTACTS, CONTRACT, CONTRACT_PHOTO_ERRORS, COUNTRY_INFO, COUNTRY_NAMES, COUNTRY_OF, EXTRA, EXTRA_CODES, FLAGS,
     FREE_TJ, KOREAN, LINK_ERRORS, MONEY, NOT_OPENED, NO_NAME, ONE_NOTE, PART_NOTE, PDF_ERRORS, PDF_WAIT, PHOTO_ERRORS, PICK_ASK, PRIVACY, PROBLEM,
     READ_CONTRACT, READ_CONTRACT_PHOTOS, READ_PHOTO, READY, REMINDER, REPORT, SHARE_TEXT, SMALL_TALK, SUBTITLES, TEXT_CUT, TEXT_HIDDEN, THANKS, TITLES,
     TO_DO, UNCONFIRMED)
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent  # код
+ROOT = HERE.parent
+DATA, PROMPTS = ROOT / "data", ROOT / "prompts"
 LONG_AD = 350               # такой длинный текст сразу проверяется как объявление
 HISTORY = 6                 # сколько последних реплик помнить в разговоре
 HISTORY_TTL = 3600          # и сколько секунд
@@ -87,7 +89,7 @@ class BotError(Exception):
 
 # ---------- Настройки ----------
 
-def load_env(path=HERE / ".env"):
+def load_env(path=ROOT / ".env"):
     if path.exists():
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
@@ -282,7 +284,7 @@ def ask_model(prompt, queue=None, wait=90, **params):
 
 
 def build_prompt(ad, codes=False):
-    rules = (HERE / "prompt.md").read_text(encoding="utf-8").rstrip()
+    rules = (ROOT / "prompt.md").read_text(encoding="utf-8").rstrip()
     rules = rules.removesuffix("Объявления:").rstrip()
     rules = rules.replace("только 40 строк в указанном формате", "только строки в указанном формате")
     ad = re.sub(r"</?\s*объявление\s*>", "", hide_personal(contacts.vouch(ad)), flags=re.I)
@@ -332,7 +334,7 @@ _registry_lock = threading.Lock()
 def spare_copy(country):
     """Копия реестра, которая лежит вместе с программой: сайт Роструда иногда не пускает сервер бота. Старше месяца ей не верим."""
     try:
-        saved = json.loads((HERE / "data" / f"registry_{country.lower()}.json").read_text(encoding="utf-8"))
+        saved = json.loads((DATA / f"registry_{country.lower()}.json").read_text(encoding="utf-8"))
         return (saved["date"], saved["date"], saved["rows"]) if stats.days_since(saved["date"]) <= COPY_DAYS else None
     except (OSError, ValueError, KeyError):
         return None
@@ -650,7 +652,7 @@ def judge(ad):
                 _turns.pop(key, None)
 
 
-RULES = hashlib.sha256(b"".join((HERE / name).read_bytes() for name in ("prompt_proof.md", "proof.py", "minor.py", "simple.py"))).hexdigest()
+RULES = hashlib.sha256(b"".join(path.read_bytes() for path in (PROMPTS / "prompt_proof.md", HERE / "proof.py", HERE / "minor.py", HERE / "simple.py"))).hexdigest()
 _turns = {}  # отпечаток объявления -> [замок, сколько человек ждут]
 
 
@@ -1162,7 +1164,7 @@ def read_contract_photos(pages):
 
 
 def conditions(content, **params):
-    found = ask_form([{"role": "system", "content": (HERE / "prompt_contract.md").read_text(encoding="utf-8")}, {"role": "user", "content": content}],
+    found = ask_form([{"role": "system", "content": (PROMPTS / "prompt_contract.md").read_text(encoding="utf-8")}, {"role": "user", "content": content}],
                      contract.FORM, lambda text: contract.parse(text, hide_personal), 90, **CAREFULLY, **params)
     if not found:
         raise PhotoError("bad")
@@ -1975,7 +1977,7 @@ def check_settings():
                    "жильё 700 zł в месяц вычитаем из зарплаты. Оформление бесплатно. Агентство Olden Job."))
 
 
-if __name__ == "__main__":
+def main():
     load_env()
     setting("TELEGRAM_TOKEN")
     if not models():
