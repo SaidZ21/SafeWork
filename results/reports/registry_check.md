@@ -21,6 +21,6 @@
 ## Как повторить
 
 ```
-python check_registry.py "R2A Bemanning" "FSD Europe" --country NO
-python check_registry.py "Olden Job" "FSD Europe" --country PL
+python -m safework.check_registry "R2A Bemanning" "FSD Europe" --country NO
+python -m safework.check_registry "Olden Job" "FSD Europe" --country PL
 ```

@@ -6,7 +6,7 @@
 Запуск:
     python results/agreement.py razmetka_1.xlsx                  # человек против эталона
     python results/agreement.py razmetka_1.xlsx razmetka_2.xlsx  # ещё и два человека между собой
-    python results/agreement.py --new data/human_labels_new.csv   # 48 новых объявлений из Telegram
+    python results/agreement.py --new results/labels/human_labels_new.csv   # 48 новых объявлений из Telegram
 
 Каппа Коэна — согласие с поправкой на случайные совпадения:
 выше 0,8 — очень хорошее, 0,6–0,8 — хорошее, ниже 0,6 — правила стоит уточнить.
@@ -17,9 +17,9 @@ import sys
 
 from evaluate import OK, SUS, load_labels, norm
 
-LABELS = "data/labels.csv"
-VACANCIES = "data/vacancies.csv"
-LABELS_NEW = "data/labels_new.csv"  # здесь и ссылки, и эталон
+LABELS = "results/labels/labels.csv"
+VACANCIES = "results/labels/vacancies.csv"
+LABELS_NEW = "results/labels/labels_new.csv"  # здесь и ссылки, и эталон
 
 
 def ad_id(url):

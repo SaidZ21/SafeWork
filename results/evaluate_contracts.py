@@ -1,8 +1,8 @@
-"""Проверяет чтение договоров и сравнение с вакансией на придуманных образцах из data/contracts.
+"""Проверяет чтение договоров и сравнение с вакансией на придуманных образцах из results/contracts.
 
 Запуск (нужен OPENROUTER_API_KEY в окружении или в .env):
-    python results/evaluate_contracts.py read 3 data/contracts/answers.json              - прочитать каждый договор 3 раза
-    python results/evaluate_contracts.py compare 3 data/contracts/compare_answers.json   - сравнить каждую пару 3 раза
+    python results/evaluate_contracts.py read 3 results/contracts/answers.json              - прочитать каждый договор 3 раза
+    python results/evaluate_contracts.py compare 3 results/contracts/compare_answers.json   - сравнить каждую пару 3 раза
 
 Правильные ответы лежат в expected.csv и compare.csv, они записаны до запуска. Имена и компании в образцах придуманы.
 """
@@ -13,10 +13,10 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import bot
-import contract
+from safework import bot
+from safework import contract
 
-FOLDER = Path(__file__).resolve().parent.parent / "data" / "contracts"
+FOLDER = Path(__file__).resolve().parent / "contracts"
 SAID = {"same": "СОВПАДАЕТ", "differs": "ОТЛИЧАЕТСЯ", "unclear": "НЕЯСНО", "absent": "НЕТ"}
 PAUSE = 1
 
